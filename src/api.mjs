@@ -3,6 +3,7 @@
 //   Phones:  hello, sync (get and send), files, leave
 //   Browser: everything on the web page (signed in with the household passphrase)
 
+import { fingerprint } from './box.mjs';
 import { randomBytes } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
 import { COLLECTIONS, isCollection, parseShare, b64u } from './store.mjs';
@@ -11,7 +12,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -61,7 +62,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   /** The link a phone gets from a QR code. */
   const joinLink = (code) => {
     const a = addresses();
-    const q = new URLSearchParams({ s: S.serverId, c: code });
+    const q = new URLSearchParams({ s: S.serverId, c: code, k: fingerprint(S.boxKey.pub) });
     if (a.home) q.set('h', a.home);
     if (a.away) q.set('a', a.away);
     return `plentyconnect://join?${q}`;
@@ -99,6 +100,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
 
   // ---- anyone ----
   on('GET', '/api/v1/health', 'open', () => ({ ok: true, version: VERSION }));
+  // The server's key for the encrypted link (box.mjs). Phones check it against the fingerprint in the QR code.
+  on('GET', '/api/v1/box', 'open', () => ({ serverId: S.serverId, key: S.boxKey.pub, fingerprint: fingerprint(S.boxKey.pub) }));
   on('GET', '/api/v1/about', 'open', () => {
     const h = S.house();
     return { name: 'Plenty Connect', version: VERSION, serverId: S.serverId, setUp: !!h, house: h ? h.name : null };
@@ -152,7 +155,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const d = S.addDevice({ person: person.id, name: devName, pub: dev.pub, app: String(dev.app ?? '').slice(0, 40) || null, version: String(dev.version ?? '').slice(0, 20) || null });
     if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
     S.note('phone-joined', { device: d.id, person: person.id, ip });
-    return { ok: true, serverId: S.serverId, deviceId: d.id, person: personOut(person), house: h.name, addresses: addresses() };
+    return { ok: true, serverId: S.serverId, deviceId: d.id, person: personOut(person), house: h.name, addresses: addresses(), box: S.boxKey.pub };
   });
 
   // ---- phones ----
@@ -162,6 +165,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return {
       serverId: S.serverId,
       version: VERSION,
+      box: S.boxKey.pub,
       house: h.name,
       you: { device: dev.id, person: personOut(S.person(dev.person)) },
       people: S.people().map(personOut),
@@ -434,7 +438,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   // ---------------------------------------------------------------- dispatch
-  return async function handle(req, res, url, readBody) {
+  return async function handle(req, res, url, readBody, { boxed = false } = {}) {
     const route = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
     if (!route) {
       const known = routes.some((r) => r.re.test(url.pathname));
@@ -452,7 +456,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
         throw new HttpError(400, 'json', "That isn't valid JSON.");
       }
     }
-    const ctx = { req, res, m, body, raw, query: url.searchParams, ip };
+    if (streaming && boxed) throw new HttpError(400, 'box', 'Send big files without the encrypted link: they are checked by their sha256.');
+    const ctx = { req, res, m, body, raw, query: url.searchParams, ip, boxed };
     if (route.kind.startsWith('phone')) {
       if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
       if (streaming) {

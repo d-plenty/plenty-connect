@@ -6,6 +6,7 @@
 // it and let people download it); it keeps a copied disk or a copied backup from being readable without
 // keys.json. Keep keys.json out of shared folders, or give the key in PLENTY_DATA_KEY_FILE instead.
 
+import { newBoxKey } from './box.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -76,6 +77,11 @@ function openKeys(dataDir, tmpDir, env) {
       changed = true;
     }
     data._key = Buffer.from(data.dataKey, 'base64url');
+  }
+  // The key for the encrypted link with phones (box.mjs). 0.2.0.
+  if (!data.boxKey) {
+    data.boxKey = newBoxKey();
+    changed = true;
   }
   if (!data.loginSecret) {
     data.loginSecret = b64u(randomBytes(32));
@@ -178,6 +184,7 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     tmpDir,
     key,
     serverId: keys.data.serverId,
+    boxKey: keys.data.boxKey,
     loginSecret: Buffer.from(keys.data.loginSecret, 'base64url'),
     meta,
     note,

@@ -18,7 +18,7 @@ remembers which one worked so the next sync starts there. Same rules and wording
 The web page makes a join code (15 minutes, one use) and shows it as a QR code holding:
 
 ```
-plentyconnect://join?s=<server id>&c=<code>&h=<home address>&a=<away address>
+plentyconnect://join?s=<server id>&c=<code>&k=<server key fingerprint>&h=<home address>&a=<away address>
 ```
 
 The phone makes its own P-256 key pair (Android Keystore; the private key never leaves the phone) and sends:
@@ -27,10 +27,32 @@ The phone makes its own P-256 key pair (Android Keystore; the private key never 
 POST /api/v1/join
 { "code": "...", "name": "Jess",            // a new person, or "person": "<id>" for an existing one
   "device": { "name": "Jess's phone", "pub": "<SPKI, base64url>", "app": "talk", "version": "0.1.0" } }
--> { serverId, deviceId, person: { id, name, admin }, house, addresses: { home, away } }
+-> { serverId, deviceId, person: { id, name, admin }, house, addresses: { home, away }, box: "<server key>" }
 ```
 
 A code made for a person (on the web page, "Add a phone for Declan") joins that person; otherwise the phone gives a name.
+
+Before joining, the phone fetches `GET /api/v1/box` (`{ serverId, key, fingerprint }`), checks that
+base64url(sha256(key)) is the `k` from the QR code, and sends the join request over the encrypted link (below).
+
+## The encrypted link
+
+At home the server is often plain `http://`, so every request from a phone that knows the server's key is
+encrypted as well as signed. The server keeps a long-term P-256 key (in `keys.json`); its fingerprint is in every QR
+code, so a phone can't be fooled by something pretending to be the server.
+
+For each request the phone makes a new P-256 key and works out a shared secret with the server's key (ECDH). Then
+HKDF-SHA256 (salt: phone key SPKI ‖ server key SPKI) makes two AES-256-GCM keys, `info` = `plenty-connect-box-v1 request`
+and `plenty-connect-box-v1 answer`.
+
+```
+X-Plenty-Box: v1 <phone's new key, SPKI, base64url>      (request header)
+body: iv (12) | tag (16) | ciphertext                    (empty bodies stay empty)
+X-Plenty-Box: v1                                         (answer header; every answer, errors too, is encrypted)
+```
+
+The signature covers the plain body. Only the path and timing can be seen on the network. Big map files
+(`PUT /api/v1/maps/...`) are sent without it and are checked by their sha256 instead.
 
 ## Signing
 
