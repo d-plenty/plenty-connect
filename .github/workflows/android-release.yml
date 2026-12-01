@@ -1,0 +1,92 @@
+name: Android app (release)
+# The Plenty Connect phone app (android/). Tagged android-v<version>, so its releases don't mix with the
+# server's (v<version>, see release.yml). Tag one (git tag android-v0.1.0 && git push origin android-v0.1.0) to build a signed APK, publish it as a GitHub
+# release (Obtainium reads these). The Plenty F-Droid repo (d-plenty/plenty-fdroid) picks it up within the hour.
+# Needs these repository secrets: PLENTY_KEYSTORE_B64, PLENTY_KEYSTORE_PASSWORD, PLENTY_KEY_ALIAS (the app key,
+# shared by all Plenty apps).
+# Run it by hand (Actions > Release > Run workflow) to make a signed APK without publishing anything.
+# It also runs when the version in gradle.properties changes on main: if that version hasn't been released
+# yet, it's released (tagged v<version>) straight away. Bumping VERSION_NAME is how a release is made.
+on:
+  push:
+    tags: ['android-v*']
+    branches: [main]
+    paths: ['android/gradle.properties']
+  workflow_dispatch:
+defaults:
+  run:
+    working-directory: android
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Which version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"; echo "publish=true" >> "$GITHUB_OUTPUT"
+          else
+            v=$(grep '^VERSION_NAME=' gradle.properties | cut -d= -f2)
+            echo "tag=android-v$v" >> "$GITHUB_OUTPUT"
+            if [ "$GITHUB_EVENT_NAME" = push ] && ! gh release view "android-v$v" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.PLENTY_KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::The signing secrets aren't set on this repo yet (PLENTY_KEYSTORE_B64, PLENTY_KEYSTORE_PASSWORD, PLENTY_KEY_ALIAS). Nothing was published."
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/plenty.jks"
+      - name: Build the release APK
+        env:
+          SIGNING_STORE_FILE: ${{ runner.temp }}/plenty.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.PLENTY_KEYSTORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.PLENTY_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.PLENTY_KEYSTORE_PASSWORD }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          ./gradlew --no-daemon :app:assembleFossRelease
+          mkdir -p out
+          cp app/build/outputs/apk/foss/release/*.apk "out/plenty-connect-${TAG#android-v}.apk"
+          # check it's signed with the Plenty key (fingerprint in the README)
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          "$APKSIGNER" verify --print-certs out/*.apk | grep -i "SHA-256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plenty-connect-android-release
+          path: android/out/*.apk
+      - name: GitHub release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          v="${TAG#android-v}"
+          # 0.x versions are testing releases: say so on the release page
+          if [ "${v%%.*}" = "0" ]; then
+            title="Plenty Connect (Android app) $v (testing)"
+            notes="Testing release: it may not have been tried on a phone yet. Please report anything wrong in Issues."
+          else
+            title="Plenty Connect (Android app) $v"
+            notes=""
+          fi
+          # --latest=false: the newest server release stays the repo's "latest" (Docker users read that)
+          gh release create "$TAG" out/*.apk --target "$GITHUB_SHA" --title "$title" --notes "$notes" --generate-notes --latest=false

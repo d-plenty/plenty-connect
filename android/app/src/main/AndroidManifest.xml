@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission
+        android:name="android.permission.USE_FINGERPRINT"
+        tools:node="remove" />
+
+    <!-- Join once: to find the other Plenty apps on this phone and hand each its join code -->
+    <queries>
+        <intent>
+            <action android:name="family.plenty.connect.JOIN_ONCE" />
+        </intent>
+        <package android:name="family.plenty.talk" />
+        <package android:name="family.plenty.phone" />
+        <package android:name="family.plenty.messages" />
+        <package android:name="family.plenty.contacts" />
+        <package android:name="family.plenty.calendar" />
+        <package android:name="family.plenty.notes" />
+        <package android:name="family.plenty.todo" />
+        <package android:name="family.plenty.maps" />
+        <package android:name="family.plenty.talk.debug" />
+        <package android:name="family.plenty.phone.debug" />
+        <package android:name="family.plenty.messages.debug" />
+        <package android:name="family.plenty.contacts.debug" />
+        <package android:name="family.plenty.calendar.debug" />
+        <package android:name="family.plenty.notes.debug" />
+        <package android:name="family.plenty.todo.debug" />
+        <package android:name="family.plenty.maps.debug" />
+    </queries>
+
+    <application
+        android:name=".ConnectApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/plenty_data_extraction_rules"
+        android:fullBackupContent="@xml/plenty_backup_rules"
+        android:appCategory="productivity"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_launcher_name"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".AdminActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
+
+        <!-- Signing in to the server's web page: its code holds a plentyconnect://signin link -->
+        <activity
+            android:name=".SignInActivity"
+            android:exported="true"
+            android:excludeFromRecents="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="plentyconnect" android:host="signin" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ConnectSettingsActivity"
+            android:exported="true"
+            android:label="@string/cn_settings"
+            android:parentActivityName=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
