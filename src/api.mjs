@@ -229,7 +229,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
 
   on('PUT', '/api/v1/files', 'phone-raw', ({ dev, raw, req }) => {
     if (!raw.length) throw new HttpError(400, 'empty', 'That file is empty.');
-    const hash = S.putFile(raw, { type: String(req.headers['content-type'] ?? 'application/octet-stream').slice(0, 100), owner: dev.person });
+    const hash = S.putFile(raw, { type: String(req.headers['x-plenty-type'] ?? req.headers['content-type'] ?? 'application/octet-stream').slice(0, 100), owner: dev.person });
     return { hash, size: raw.length };
   });
   on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})', 'phone', ({ m }) => {
