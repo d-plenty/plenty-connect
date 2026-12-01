@@ -53,4 +53,4 @@ Parts of the sync, address and file handling come from [Restock server](https://
 
 ## Licence
 
-AGPL-3.0. See [LICENSE](LICENSE).
+GPL-3.0. See [LICENSE](LICENSE).
