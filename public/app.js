@@ -221,13 +221,52 @@ function setupPage() {
     [field('Setup code', 'setupCode', { autocomplete: 'off', hint: 'From the server\'s log: in Dockge, open the container and look for "setup code". It keeps anyone else from claiming your server first.' }),
       field('Household name', 'houseName', { value: 'Home', hint: 'Shown on every phone, like "Home" or "The Plentys".' }),
       field('Your name', 'yourName', { autocomplete: 'name' }),
-      field('Household passphrase', 'passphrase', { type: 'password', autocomplete: 'new-password', hint: 'At least 12 characters. A few random words works well. You need it to open this page.' })],
+      field('Your passphrase', 'passphrase', { type: 'password', autocomplete: 'new-password', hint: 'At least 12 characters. A few random words works well. You sign in to this page with your name and this. You can make other people admins later, each with their own.' })],
     'Set up', (f) => api('POST', '/api/v1/setup', { setupCode: f.setupCode.value, houseName: f.houseName.value, yourName: f.yourName.value, passphrase: f.passphrase.value }));
 }
 function loginPage() {
-  welcome(`Sign in to ${state.about.house}`, 'Enter the household passphrase.',
-    [field('Household passphrase', 'passphrase', { type: 'password', autocomplete: 'current-password' })],
-    'Sign in', (f) => api('POST', '/api/v1/web/login', { passphrase: f.passphrase.value }));
+  welcome(`Sign in to ${state.about.house}`, 'For admins: your name and passphrase, or scan the code with the Plenty Connect app on your phone.',
+    [field('Your name', 'name', { autocomplete: 'username' }),
+      field('Passphrase', 'passphrase', { type: 'password', autocomplete: 'current-password' })],
+    'Sign in', (f) => api('POST', '/api/v1/web/login', { name: f.name.value, passphrase: f.passphrase.value }));
+  phoneSignIn();
+}
+
+/** Sign in with your phone, like WhatsApp Web: the app scans this code and asks you to say yes. */
+async function phoneSignIn() {
+  const box = h('section', { class: 'card' }, h('div', { class: 'card-body qr-wrap' },
+    h('h2', {}, 'Or sign in with your phone'),
+    h('p', { class: 'muted' }, 'Open Plenty Connect on an admin\'s phone, tap Sign in to the web page, and scan this.')));
+  document.querySelector('main')?.append(box);
+  const inner = box.firstChild;
+  let stop = false;
+  const show = async () => {
+    if (stop || !document.body.contains(box)) return;
+    try {
+      const q = await api('POST', '/api/v1/web/qr');
+      inner.querySelector('.qr')?.remove();
+      inner.append(h('div', { class: 'qr' }, qrSvg(q.link)));
+      const poll = async () => {
+        if (stop || !document.body.contains(box)) return;
+        if (Date.now() > q.expires) return show();
+        try {
+          const r = await api('POST', `/api/v1/web/qr/${q.id}`, { poll: q.poll });
+          if (r.ok) {
+            stop = true;
+            return start();
+          }
+        } catch (e) {
+          if (e.status === 404) return show();
+          if (e.status === 403) return inner.append(message('error', e.message));
+        }
+        setTimeout(poll, 2000);
+      };
+      setTimeout(poll, 2000);
+    } catch (e) {
+      inner.append(message('error', e.message));
+    }
+  };
+  show();
 }
 
 // ------------------------------------------------------------------ add a phone (the QR code)
@@ -333,17 +372,27 @@ function phonesTab() {
     return row;
   });
   const people = o.people.map((p) => h('div', { class: 'item' },
-    h('div', { class: 'grow' }, h('span', { class: 'name' }, p.name), h('span', { class: 'muted' }, `${o.phones.filter((d) => d.person === p.id).length} phone(s)${p.admin ? ' · set up this server' : ''}`)),
+    h('div', { class: 'grow' }, h('span', { class: 'name' }, p.name, p.id === o.me?.id ? ' (you)' : ''),
+      h('span', { class: 'muted' }, `${o.phones.filter((d) => d.person === p.id).length} phone(s)${p.admin ? ' · admin' : ''}${p.admin && !p.hasPassphrase ? ' · signs in with their phone' : ''}`)),
     h('div', { class: 'actions' },
       h('button', { class: 'btn btn-small', onclick: () => addPhone(p.id) }, 'Add a phone for ', p.name),
       h('button', { class: 'btn btn-small', onclick: async () => {
         const name = prompt('New name', p.name);
         if (!name) return;
         await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { name }));
-      } }, 'Rename', h('span', { class: 'sr' }, ` ${p.name}`)))));
+      } }, 'Rename', h('span', { class: 'sr' }, ` ${p.name}`)),
+      p.id === o.me?.id ? null : h('button', { class: 'btn btn-small', onclick: async () => {
+        if (!p.admin && !confirm(`Make ${p.name} an admin? Admins can open this page and change everything on the server, from here or from their phone.`)) return;
+        await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { admin: !p.admin }));
+      } }, p.admin ? 'Stop being admin' : 'Make admin', h('span', { class: 'sr' }, ` ${p.name}`)),
+      p.admin && p.id !== o.me?.id ? h('button', { class: 'btn btn-small', onclick: async () => {
+        const pass = prompt(`A passphrase for ${p.name} to sign in to this page with their name (at least 12 characters). Tell them in person.`);
+        if (!pass) return;
+        await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { passphrase: pass }));
+      } }, 'Set passphrase', h('span', { class: 'sr' }, ` for ${p.name}`)) : null)));
   return [
     card('Phones', list.length ? list : h('p', { class: 'empty' }, 'No phones yet.'), { right: h('button', { class: 'btn btn-primary', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a phone') }),
-    card('People', people, { sub: 'Each person\'s phones share their things. People choose what to share with the household.' }),
+    card('People', people, { sub: 'Each person\'s phones share their things. People choose what to share with the household. Admins can open this page (with their name and passphrase, or their phone) and do everything here from the Plenty Connect app.' }),
   ];
 }
 
@@ -452,7 +501,7 @@ function settingsTab() {
   return [
     card('Server address', addrForm, { sub: 'Phones try the home address first, then away from home. Same as Restock.' }),
     card('Accessibility', access, { sub: 'These are saved in this browser only.' }),
-    card('Household passphrase', passForm, { sub: 'Changing it signs out every browser. Phones keep syncing.' }),
+    card('Your passphrase', passForm, { sub: `For signing in as ${o.me?.name ?? 'you'}. Changing it signs you out of every browser. Phones keep syncing.` }),
     card('Signed in', h('div', { class: 'card-body' }, h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: async () => {
       await api('POST', '/api/v1/web/logout');
       await start();

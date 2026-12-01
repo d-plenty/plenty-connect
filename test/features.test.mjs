@@ -92,7 +92,7 @@ before(async () => {
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.server.address().port}`;
   const s = await req('POST', '/api/v1/setup', { body: { setupCode: 'abcd efgh ijkl', houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' } });
-  const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: 'bin night kettle reef' }) });
+  const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Declan', passphrase: 'bin night kettle reef' }) });
   cookie = r.headers.get('set-cookie').split(';')[0];
   const inv = await web('POST', '/api/v1/web/invite', { person: s.json.person.id });
   me = phone();
@@ -236,7 +236,7 @@ test('backups: one a day after 3 am, kept as long as chosen, restorable', async 
   clock += 40 * 86400_000;
   app.backups.tick();
   assert.equal((await web('GET', '/api/v1/web/backups')).status, 401, 'a sign-in lasts 30 days');
-  const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: 'bin night kettle reef' }) });
+  const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Declan', passphrase: 'bin night kettle reef' }) });
   cookie = r.headers.get('set-cookie').split(';')[0];
   const list = (await web('GET', '/api/v1/web/backups')).json.server.map((b) => b.date);
   assert.deepEqual(list, [new Date(clock).toISOString().slice(0, 10)], 'the 40-day-old one is gone with 1 month kept');

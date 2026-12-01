@@ -1,10 +1,11 @@
 // The HTTP API: /api/v1/... (docs/protocol.md has the full list).
 //   Anyone:  health, about, setup (only before there's a household), web login, join (with a code)
 //   Phones:  hello, sync (get and send), files, leave
-//   Browser: everything on the web page (signed in with the household passphrase)
+//   Admins: everything on the web page (a browser signed in with name and passphrase or a phone QR code, or an
+//   admin's phone sending signed requests to the same routes)
 
 import { fingerprint } from './box.mjs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
 import { COLLECTIONS, isCollection, parseShare, b64u } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
@@ -16,6 +17,8 @@ export const VERSION = '0.3.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
+// Checked against when the name isn't known, so a wrong name takes as long as a wrong passphrase.
+const DUMMY_HASH = hashPassphrase('not-a-real-passphrase-0000');
 const NAME_MAX = 60;
 
 const cleanName = (n, what = 'name') => {
@@ -33,14 +36,17 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)`).exec(String(req.headers.cookie ?? ''));
     return m ? m[1] : null;
   };
+  /** The web page is for admins: a session is theirs, and stops working the moment they're no longer an admin. */
   const needWeb = (req) => {
     const t = cookieOf(req);
-    if (!t || !S.session(t)) throw new HttpError(401, 'signin', 'Sign in with the household passphrase.');
-    return t;
+    const s = t ? S.session(t) : null;
+    const p = s?.person ? S.person(s.person) : null;
+    if (!s || !p || !p.admin) throw new HttpError(401, 'signin', 'Sign in with your name and passphrase (admins only).');
+    return { token: t, person: p };
   };
-  const newSession = (res, req) => {
+  const newSession = (res, req, person) => {
     const token = b64u(randomBytes(32));
-    S.addSession(token, SESSION_TTL, String(req.headers['user-agent'] ?? '').slice(0, 120));
+    S.addSession(token, SESSION_TTL, String(req.headers['user-agent'] ?? '').slice(0, 120), person);
     const secure = req.socket?.encrypted || /https/i.test(String(req.headers['x-forwarded-proto'] ?? '')) ? '; Secure' : '';
     res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL / 1000}${secure}`);
   };
@@ -112,7 +118,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     S.setHouse(h);
   };
 
-  const personOut = (p) => p && { id: p.id, name: p.name, admin: !!p.admin };
+  const personOut = (p) => p && { id: p.id, name: p.name, admin: !!p.admin, hasPassphrase: !!p.hasPass };
   const deviceOut = (d) => ({ id: d.id, name: d.name, person: d.person, app: d.app, version: d.version, apps: d.apps, added: d.added, seen: d.seen, synced: d.synced, removed: d.removed ?? null });
 
   const checkShare = (share) => {
@@ -139,7 +145,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   on('POST', '/api/v1/setup', 'open', ({ body, req, res, ip }) => {
-    if (S.house()) throw new HttpError(409, 'set-up', 'This server is already set up. Sign in with the household passphrase.');
+    if (S.house()) throw new HttpError(409, 'set-up', 'This server is already set up. Sign in with your name and passphrase.');
     // Whoever reaches a new server first could claim it, so setting up needs the code from the server's log.
     slowDown(ip);
     if (!S.checkSetupCode(body.setupCode)) {
@@ -150,11 +156,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     if (problem) throw new HttpError(400, 'passphrase', problem);
     const name = cleanName(body.houseName ?? 'Home', 'household name');
     const you = cleanName(body.yourName, 'name');
-    S.setHouse({ name, pass: hashPassphrase(body.passphrase), home: null, away: null, made: now(), backups: { keepMonths: 3 }, ha: null });
+    S.setHouse({ name, home: null, away: null, made: now(), backups: { keepMonths: 3 }, ha: null });
     const p = S.addPerson(you, true);
+    S.setPass(p.id, hashPassphrase(body.passphrase));
     learnAddress(req);
     S.note('set-up', { by: p.id });
-    newSession(res, req);
+    newSession(res, req, p.id);
     return { ok: true, house: name, person: personOut(p) };
   });
 
@@ -163,16 +170,69 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const h = S.house();
     if (!h) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
     slowDown(ip);
-    if (!checkPassphrase(body.passphrase, h.pass)) {
+    const who = S.personByName(body.name);
+    // the same answer (and about the same time) whether the name, the passphrase or admin is what's wrong
+    const ok = checkPassphrase(body.passphrase, who?.pass ?? DUMMY_HASH) && !!who?.pass && !!who?.admin;
+    if (!ok) {
       failed(ip);
       S.note('sign-in-failed', { ip });
-      throw new HttpError(401, 'passphrase', "That passphrase isn't right.");
+      throw new HttpError(401, 'passphrase', "That name and passphrase don't match an admin on this server.");
     }
     fails.delete(ip);
     learnAddress(req);
-    newSession(res, req);
-    S.note('signed-in', { ip });
-    return { ok: true };
+    newSession(res, req, who.id);
+    S.note('signed-in', { ip, person: who.id });
+    return { ok: true, person: personOut(S.person(who.id)) };
+  });
+
+  // ---- signing in with a phone (like WhatsApp Web) ----
+  // The page asks for a sign-in QR code and shows it; an admin's phone scans it and says yes; the page (which
+  // alone holds the second half, the poll key) then gets its session. A photo of the QR code is no use without
+  // the page that asked for it, and only a phone of an admin can say yes.
+  const qr = new Map(); // id -> { code hash, poll hash, expires, person, ip }
+  const QR_TTL = 120_000;
+  const hashOf = (x) => createHash('sha256').update(String(x)).digest();
+  const sameHash = (a, b) => a.length === b.length && timingSafeEqual(a, b);
+  on('POST', '/api/v1/web/qr', 'open', ({ req, ip }) => {
+    sameOrigin(req);
+    if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+    slowDown(ip);
+    for (const [k, v] of qr) if (v.expires < now()) qr.delete(k);
+    if (qr.size > 200) throw new HttpError(429, 'slow', 'Too many sign-in codes at once. Wait a minute.');
+    const id = b64u(randomBytes(9));
+    const code = b64u(randomBytes(18));
+    const poll = b64u(randomBytes(24));
+    qr.set(id, { code: hashOf(code), poll: hashOf(poll), expires: now() + QR_TTL, person: null, ip });
+    const link = `plentyconnect://signin?${new URLSearchParams({ s: S.serverId, q: `${id}.${code}` })}`;
+    return { id, poll, link, expires: now() + QR_TTL };
+  });
+  on('POST', '/api/v1/web/qr/([A-Za-z0-9_-]{12})', 'open', ({ m, body, req, res }) => {
+    sameOrigin(req);
+    const p = qr.get(m[1]);
+    if (!p || p.expires < now() || !sameHash(hashOf(body.poll ?? ''), p.poll)) throw new HttpError(404, 'qr', 'That sign-in code has run out. Show a new one.');
+    if (!p.person) return { waiting: true, expires: p.expires };
+    qr.delete(m[1]);
+    const who = S.person(p.person);
+    if (!who?.admin) throw new HttpError(403, 'admin', 'Only admins can sign in to the web page.');
+    learnAddress(req);
+    newSession(res, req, who.id);
+    S.note('signed-in', { person: who.id, by: 'phone' });
+    return { ok: true, person: personOut(who) };
+  });
+  /** An admin's phone says yes to a sign-in QR code it scanned. */
+  on('POST', '/api/v1/qr/approve', 'phone', ({ dev, body, ip }) => {
+    const who = S.person(dev.person);
+    if (!who?.admin) throw new HttpError(403, 'admin', 'Only admins can sign in to the web page. An admin can make you one.');
+    slowDown(ip);
+    const [id, code] = String(body.code ?? '').split('.');
+    const p = id ? qr.get(id) : null;
+    if (!p || p.expires < now() || !sameHash(hashOf(code ?? ''), p.code) || p.person) {
+      failed(ip);
+      throw new HttpError(404, 'qr', 'That sign-in code has run out. Show a new one on the web page.');
+    }
+    p.person = who.id;
+    S.note('qr-approved', { device: dev.id, person: who.id });
+    return { ok: true, person: personOut(who) };
   });
 
   on('POST', '/api/v1/join', 'open', ({ body, ip }) => {
@@ -278,6 +338,23 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { $file: f.bytes, type: f.type || 'application/octet-stream' };
   });
 
+  /**
+   * Join once: the Plenty Connect app asks for a code for each other Plenty app on the phone. Each app joins with
+   * its own key, as the same person. Codes last 5 minutes and only make phones for this person.
+   */
+  on('POST', '/api/v1/join-codes', 'phone', ({ dev, body }) => {
+    const apps = Array.isArray(body.apps) ? body.apps.map((a) => String(a)).filter((a) => /^[a-z][a-z0-9.]{2,80}$/.test(a)).slice(0, 12) : [];
+    if (!apps.length) throw new HttpError(400, 'apps', 'Say which apps to make codes for.');
+    const codes = {};
+    for (const a of apps) {
+      const code = b64u(randomBytes(18));
+      S.addInvite(code, { person: dev.person, ttlMs: 5 * 60_000 });
+      codes[a] = joinLink(code);
+    }
+    S.note('join-codes', { device: dev.id, apps: apps.length });
+    return { codes };
+  });
+
   on('POST', '/api/v1/leave', 'phone', ({ dev }) => {
     S.removeDevice(dev.id);
     S.note('phone-left', { device: dev.id });
@@ -286,12 +363,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
 
   // ---- the web page ----
   on('POST', '/api/v1/web/logout', 'web', ({ token, res }) => {
-    S.dropSession(token);
+    if (token) S.dropSession(token);
     res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
     return { ok: true };
   });
 
-  on('GET', '/api/v1/web/overview', 'web', () => {
+  on('GET', '/api/v1/web/overview', 'web', ({ me }) => {
     const h = S.house();
     const devices = S.devices();
     const lastSync = devices.reduce((m, d) => Math.max(m, d.synced ?? 0), 0) || null;
@@ -299,6 +376,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     for (const r of S.counts()) counts[r.coll] = (counts[r.coll] ?? 0) + r.n;
     return {
       house: h.name,
+      me: personOut(me),
       version: VERSION,
       addresses: addresses(),
       phones: devices.map(deviceOut),
@@ -346,22 +424,37 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   on('POST', '/api/v1/web/people', 'web', ({ body }) => ({ person: personOut(S.addPerson(cleanName(body.name, 'name'))) }));
-  on('PATCH', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, body }) => {
-    if (!S.person(m[1])) throw new HttpError(404, 'not-found', "That person isn't on this server.");
-    S.renamePerson(m[1], cleanName(body.name, 'name'));
-    return { ok: true };
+  /** Rename someone, make them an admin (or not), or set their passphrase (for signing in to this page). */
+  on('PATCH', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, body, me }) => {
+    const p = S.person(m[1]);
+    if (!p) throw new HttpError(404, 'not-found', "That person isn't on this server.");
+    if (body.name != null) S.renamePerson(p.id, cleanName(body.name, 'name'));
+    if (body.passphrase != null) {
+      const problem = passphraseProblem(body.passphrase);
+      if (problem) throw new HttpError(400, 'passphrase', problem);
+      S.setPass(p.id, hashPassphrase(body.passphrase));
+      if (p.id !== me.id) S.dropSessionsOf(p.id);
+      S.note('passphrase-set', { person: p.id, by: me.id });
+    }
+    if (body.admin != null) {
+      const want = !!body.admin;
+      if (!want && p.admin && S.admins().length <= 1) throw new HttpError(409, 'last-admin', 'Someone has to be an admin. Make someone else an admin first.');
+      S.setAdmin(p.id, want);
+      if (!want) S.dropSessionsOf(p.id);
+      S.note(want ? 'admin-added' : 'admin-removed', { person: p.id, by: me.id });
+    }
+    return { ok: true, person: personOut(S.person(p.id)) };
   });
 
-  on('POST', '/api/v1/web/passphrase', 'web', ({ body }) => {
-    const h = S.house();
-    if (!checkPassphrase(body.current, h.pass)) throw new HttpError(401, 'passphrase', "The current passphrase isn't right.");
+  /** Your own passphrase. Signs you out everywhere. (On a phone, an admin's phone proves it's them instead.) */
+  on('POST', '/api/v1/web/passphrase', 'web', ({ body, me, dev }) => {
+    if (!dev && !checkPassphrase(body.current, S.passOf(me.id) ?? DUMMY_HASH)) throw new HttpError(401, 'passphrase', "Your current passphrase isn't right.");
     const problem = passphraseProblem(body.passphrase);
     if (problem) throw new HttpError(400, 'passphrase', problem);
-    h.pass = hashPassphrase(body.passphrase);
-    S.setHouse(h);
-    S.dropAllSessions();
-    S.note('passphrase-changed');
-    return { ok: true, signedOut: true };
+    S.setPass(me.id, hashPassphrase(body.passphrase));
+    S.dropSessionsOf(me.id);
+    S.note('passphrase-changed', { person: me.id });
+    return { ok: true, signedOut: !dev };
   });
 
   // ---- phones: note history, their own backup files, maps, calendar links ----
@@ -512,7 +605,19 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     } else if (route.kind === 'web') {
       sameOrigin(req);
       if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
-      ctx.token = needWeb(req);
+      if (req.headers.authorization) {
+        // An admin's phone (the Plenty Connect app) does everything the web page does, with its signed requests.
+        if (requireBox && !boxed) throw new HttpError(400, 'box', 'This server only takes encrypted requests. Update the app.');
+        ctx.dev = phoneAuth(req, url.pathname + url.search, raw);
+        const p = S.person(ctx.dev.person);
+        if (!p?.admin) throw new HttpError(403, 'admin', 'Only admins can do that. An admin can make you one.');
+        S.touchDevice(ctx.dev.id, { ip });
+        ctx.me = p;
+      } else {
+        const w = needWeb(req);
+        ctx.token = w.token;
+        ctx.me = w.person;
+      }
     }
     return route.fn(ctx);
   };

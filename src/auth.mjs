@@ -8,7 +8,7 @@
 // A request more than 10 minutes off the server's clock, or a nonce seen before (kept on disk, so also
 // across restarts), is refused.
 //
-// Browsers: the household passphrase (scrypt, only the hash is kept) gives a session cookie.
+// Browsers: an admin's own passphrase (scrypt, only the hash is kept) gives a session cookie.
 
 import { createPublicKey, verify, scryptSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { b64u, sha256 } from './store.mjs';
@@ -85,7 +85,7 @@ export function checkPublicKey(pub) {
   }
 }
 
-// ---- the household passphrase ----
+// ---- passphrases (each person's own) ----
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 export function hashPassphrase(pass) {
   const salt = randomBytes(16);
