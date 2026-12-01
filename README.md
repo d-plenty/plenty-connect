@@ -39,7 +39,9 @@ Run Plenty Connect at home, on any NAS, mini PC or old laptop with Docker, and e
 - **Encrypted**: Data is encrypted on the server's disk, and the link between phone and server is encrypted too, even at home.
 - **Home and away**: Phones try the home address first, then the away address (Cloudflare Tunnel, a reverse proxy or Tailscale).
 - **Share in the household**: Keep things to yourself, share with everyone, or with picked people.
-- **Home Assistant**: Household to-do lists in step with Home Assistant.
+- **The Plenty Connect app**: Join once and every Plenty app on the phone joins with it. Admins run the whole server from their phone, and sign in to the web page by scanning its code.
+- **Everyone their own passphrase**: Each person has their own. Admins (you pick them) open the web page; everyone else just syncs.
+- **Home Assistant**: Household to-do lists in step with Home Assistant, both ways, and Home Assistant's calendars in Plenty Calendar if you like.
 - **Your data, your way**: Download contacts (.vcf), calls and lists (.csv), calendars (.ics) and notes (.md) from the web page.
 
 ## Run it
@@ -61,8 +63,15 @@ services:
 
 Open `http://<your server>:8787`. The first time, it asks for the **setup code** from the server's log (in Dockge:
 open the container's log and look for "setup code"; or set `PLENTY_SETUP_CODE`), so nobody else can claim your
-server first. Then set up your household and passphrase, and scan the QR code from any Plenty app
-(Settings → Plenty Connect).
+server first. Then set up your household and your own passphrase (you're the first admin).
+
+On each phone, install the **Plenty Connect app** (from the [Plenty F-Droid repo](https://d-plenty.github.io/plenty-fdroid/) or the
+[releases](https://github.com/d-plenty/plenty-connect/releases) marked "Android app"), scan the QR code from the web
+page's **Add a phone**, then tap **Join all my apps**: every Plenty app on the phone joins as you, no more scanning.
+You can still join one app on its own from its Settings → Plenty Connect.
+
+Admins can make other people admins and give them a passphrase, and anyone who's an admin can sign in to the web page
+with their name and passphrase, or by scanning its code with the Plenty Connect app.
 
 Every option is in [docs/configuration.md](docs/configuration.md), with a hardened compose file; every route is in
 [docs/api.md](docs/api.md).
@@ -77,6 +86,10 @@ Every app works fully without a server; Plenty Connect is optional.
 Node 22.13 or newer, no npm packages. `npm test` runs the tests; [docs/protocol.md](docs/protocol.md) is what the apps
 and the server agree on, including the encrypted link. Raising the version in `package.json` on `main` makes a release
 and a new image.
+
+The phone app is in [`android/`](android) and builds like the other Plenty apps (`cd android && ./gradlew
+:app:assembleFossDebug`, with the shared code in the `plenty-apps` submodule). Raising `VERSION_NAME` in
+`android/gradle.properties` makes a release tagged `android-v<version>`, which the F-Droid repo picks up.
 
 ## Credits
 
