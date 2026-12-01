@@ -218,10 +218,11 @@ const field = (label, name, { type = 'text', hint, autocomplete, value } = {}) =
 
 function setupPage() {
   welcome('Set up Plenty Connect', 'Free · No ads · No account. Everything stays on this server. Set up your household, then add phones with a QR code.',
-    [field('Household name', 'houseName', { value: 'Home', hint: 'Shown on every phone, like "Home" or "The Plentys".' }),
+    [field('Setup code', 'setupCode', { autocomplete: 'off', hint: 'From the server\'s log: in Dockge, open the container and look for "setup code". It keeps anyone else from claiming your server first.' }),
+      field('Household name', 'houseName', { value: 'Home', hint: 'Shown on every phone, like "Home" or "The Plentys".' }),
       field('Your name', 'yourName', { autocomplete: 'name' }),
       field('Household passphrase', 'passphrase', { type: 'password', autocomplete: 'new-password', hint: 'At least 12 characters. A few random words works well. You need it to open this page.' })],
-    'Set up', (f) => api('POST', '/api/v1/setup', { houseName: f.houseName.value, yourName: f.yourName.value, passphrase: f.passphrase.value }));
+    'Set up', (f) => api('POST', '/api/v1/setup', { setupCode: f.setupCode.value, houseName: f.houseName.value, yourName: f.yourName.value, passphrase: f.passphrase.value }));
 }
 function loginPage() {
   welcome(`Sign in to ${state.about.house}`, 'Enter the household passphrase.',

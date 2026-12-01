@@ -12,7 +12,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.2.1';
+export const VERSION = '0.3.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -25,7 +25,7 @@ const cleanName = (n, what = 'name') => {
   return s;
 };
 
-export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, trustProxy = false } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   const fails = new Map(); // ip -> { n, until }
 
@@ -44,17 +44,48 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const secure = req.socket?.encrypted || /https/i.test(String(req.headers['x-forwarded-proto'] ?? '')) ? '; Secure' : '';
     res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL / 1000}${secure}`);
   };
+  // Wrong passphrases and codes: 5 tries, then a wait that doubles each time (up to an hour), per address.
+  // On top of that, more than 30 wrong tries in 10 minutes from anywhere slows everyone down for a while,
+  // so guesses spread across many addresses (or hidden behind one proxy) don't get far either.
+  const everyone = { n: 0, since: 0, until: 0 };
   const slowDown = (ip) => {
     const f = fails.get(ip);
     if (f && f.until > now()) throw new HttpError(429, 'slow', 'Too many wrong tries. Wait a minute and try again.');
+    if (everyone.until > now()) throw new HttpError(429, 'slow', 'Too many wrong tries lately. Wait a few minutes and try again.');
   };
   const failed = (ip) => {
     const f = fails.get(ip) ?? { n: 0, until: 0 };
     f.n += 1;
     if (f.n >= 5) f.until = now() + Math.min(60_000 * 2 ** (f.n - 5), 3600_000);
     fails.set(ip, f);
+    if (fails.size > 10_000) for (const [k, v] of fails) if (v.until < now()) fails.delete(k);
+    if (now() - everyone.since > 600_000) Object.assign(everyone, { n: 0, since: now() });
+    everyone.n += 1;
+    if (everyone.n > 30) everyone.until = now() + 300_000;
   };
-
+  /** Web routes only answer requests from the server's own page: a page elsewhere can't use a signed-in browser. */
+  const sameOrigin = (req) => {
+    const origin = req.headers.origin;
+    if (!origin) return;
+    let o;
+    try {
+      o = new URL(origin).host.toLowerCase();
+    } catch {
+      o = null;
+    }
+    // The page's own address: as the browser asked for it, as a proxy passed it on, or a home/away address.
+    const h = S.house() ?? {};
+    const hostOf = (u) => {
+      try {
+        return new URL(u).host.toLowerCase();
+      } catch {
+        return null;
+      }
+    };
+    const allowed = new Set([req.headers.host, req.headers['x-forwarded-host'], hostOf(h.home), hostOf(h.away)]
+      .filter(Boolean).map((x) => String(x).split(',')[0].trim().toLowerCase()));
+    if (!o || !allowed.has(o)) throw new HttpError(403, 'origin', 'That request came from another web page, so it was refused.');
+  };
   const addresses = () => {
     const h = S.house() ?? {};
     return { home: h.home || null, away: h.away || null };
@@ -107,8 +138,14 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { name: 'Plenty Connect', version: VERSION, serverId: S.serverId, setUp: !!h, house: h ? h.name : null };
   });
 
-  on('POST', '/api/v1/setup', 'open', ({ body, req, res }) => {
+  on('POST', '/api/v1/setup', 'open', ({ body, req, res, ip }) => {
     if (S.house()) throw new HttpError(409, 'set-up', 'This server is already set up. Sign in with the household passphrase.');
+    // Whoever reaches a new server first could claim it, so setting up needs the code from the server's log.
+    slowDown(ip);
+    if (!S.checkSetupCode(body.setupCode)) {
+      failed(ip);
+      throw new HttpError(403, 'setup-code', "That setup code isn't right. It's in the server's log (in Dockge: the container's log), or set PLENTY_SETUP_CODE.");
+    }
     const problem = passphraseProblem(body.passphrase);
     if (problem) throw new HttpError(400, 'passphrase', problem);
     const name = cleanName(body.houseName ?? 'Home', 'household name');
@@ -122,6 +159,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   on('POST', '/api/v1/web/login', 'open', ({ body, req, res, ip }) => {
+    sameOrigin(req);
     const h = S.house();
     if (!h) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
     slowDown(ip);
@@ -149,8 +187,10 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const dev = body.device ?? {};
     checkPublicKey(dev.pub);
     const devName = cleanName(dev.name, 'phone name');
+    // A code made for someone joins as them; any other code always makes a new person. (A phone can't pick
+    // an existing person itself, or anyone with a code could join as someone else and see their things.)
     let person = inv.person ? S.person(inv.person) : null;
-    if (!person && body.person) person = S.person(String(body.person));
+    if (inv.person && !person) throw new HttpError(403, 'code', "The person that code was made for isn't on this server any more.");
     if (!person) person = S.addPerson(cleanName(body.name, 'name'));
     const d = S.addDevice({ person: person.id, name: devName, pub: dev.pub, app: String(dev.app ?? '').slice(0, 40) || null, version: String(dev.version ?? '').slice(0, 20) || null });
     if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
@@ -438,14 +478,16 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   // ---------------------------------------------------------------- dispatch
-  return async function handle(req, res, url, readBody, { boxed = false } = {}) {
+  return async function handle(req, res, url, readBody, { boxed = false, requireBox = false } = {}) {
     const route = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
     if (!route) {
       const known = routes.some((r) => r.re.test(url.pathname));
       throw new HttpError(known ? 405 : 404, known ? 'method' : 'not-found', known ? 'Not allowed.' : 'Nothing here.');
     }
     const m = route.re.exec(url.pathname);
-    const ip = req.socket?.remoteAddress ?? '';
+    // Behind a reverse proxy (PLENTY_TRUST_PROXY=1) the visitor's address is the first in X-Forwarded-For.
+    const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
+    const ip = forwarded || req.socket?.remoteAddress || '';
     const streaming = route.kind === 'phone-stream';
     const raw = streaming ? Buffer.alloc(0) : await readBody(route.kind === 'phone-raw' ? 50 * 1024 * 1024 : 8 * 1024 * 1024);
     let body = {};
@@ -464,9 +506,11 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
         ctx.sha = String(req.headers['x-content-sha256'] ?? '');
         if (!/^[A-Za-z0-9_-]{43}$/.test(ctx.sha)) throw new HttpError(400, 'checksum', 'Send the file\'s sha256 in X-Content-SHA256.');
       }
+      if (requireBox && !boxed && !streaming) throw new HttpError(400, 'box', 'This server only takes encrypted requests. Update the app.');
       ctx.dev = phoneAuth(req, url.pathname + url.search, raw, streaming ? ctx.sha : undefined);
       S.touchDevice(ctx.dev.id, { ip });
     } else if (route.kind === 'web') {
+      sameOrigin(req);
       if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
       ctx.token = needWeb(req);
     }

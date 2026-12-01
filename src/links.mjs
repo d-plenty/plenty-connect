@@ -140,7 +140,25 @@ export function makeLinks(S, { now = () => Date.now(), log = () => {}, fetchFn =
       if (!r.ok) throw new HttpError(502, 'link', `The calendar link answered ${r.status}.`);
       const len = Number(r.headers.get('content-length') ?? 0);
       if (len > MAX_BYTES) throw new HttpError(413, 'link', 'That calendar is too big (over 5 MB).');
-      const buf = Buffer.from(await r.arrayBuffer());
+      // Read it a piece at a time and stop at 5 MB, whatever the link says its size is.
+      const chunks = [];
+      let size = 0;
+      if (r.body?.getReader) {
+        const reader = r.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > MAX_BYTES) {
+            ctl.abort();
+            throw new HttpError(413, 'link', 'That calendar is too big (over 5 MB).');
+          }
+          chunks.push(Buffer.from(value));
+        }
+      } else {
+        chunks.push(Buffer.from(await r.arrayBuffer()));
+      }
+      const buf = Buffer.concat(chunks);
       if (buf.length > MAX_BYTES) throw new HttpError(413, 'link', 'That calendar is too big (over 5 MB).');
       const text = buf.toString('utf8');
       if (!/BEGIN:VCALENDAR/i.test(text)) throw new HttpError(422, 'link', "That link isn't a calendar (.ics).");

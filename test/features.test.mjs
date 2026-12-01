@@ -83,10 +83,10 @@ before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
   fakeBase = `http://127.0.0.1:${fake.address().port}`;
   dir = mkdtempSync(join(tmpdir(), 'pcf-'));
-  app = makeServer({ dataDir: dir, log: () => {}, now: () => clock, timers: false });
+  app = makeServer({ dataDir: dir, env: { PLENTY_SETUP_CODE: 'ABCD-EFGH-IJKL' }, log: () => {}, now: () => clock, timers: false });
   await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${app.server.address().port}`;
-  const s = await req('POST', '/api/v1/setup', { body: { houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' } });
+  const s = await req('POST', '/api/v1/setup', { body: { setupCode: 'abcd efgh ijkl', houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' } });
   const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: 'bin night kettle reef' }) });
   cookie = r.headers.get('set-cookie').split(';')[0];
   const inv = await web('POST', '/api/v1/web/invite', { person: s.json.person.id });

@@ -10,7 +10,7 @@ import { newBoxKey } from './box.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { existsSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
+import { randomBytes, createCipheriv, createDecipheriv, createHash, timingSafeEqual } from 'node:crypto';
 import { atomicWriteSync } from './files.mjs';
 
 export const b64u = (b) => Buffer.from(b).toString('base64url');
@@ -127,6 +127,7 @@ CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, made INTEGER NOT NULL, expires INTEGER NOT NULL, label TEXT);
 CREATE TABLE IF NOT EXISTS log (ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT);
 CREATE TABLE IF NOT EXISTS versions (coll TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, saved INTEGER NOT NULL, by TEXT, data BLOB NOT NULL, PRIMARY KEY (coll, id, rev));
+CREATE TABLE IF NOT EXISTS nonces (k TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS phone_backups (id TEXT PRIMARY KEY, device TEXT NOT NULL, app TEXT NOT NULL, made INTEGER NOT NULL, size INTEGER NOT NULL, name TEXT);
 `;
 
@@ -373,6 +374,35 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     },
     dropAllSessions() {
       db.exec('DELETE FROM sessions');
+    },
+
+    // ---- first set-up: a one-time code from the server's log (or PLENTY_SETUP_CODE) ----
+    setupCode() {
+      if (env.PLENTY_SETUP_CODE) return String(env.PLENTY_SETUP_CODE);
+      let c = meta.get('setup_code');
+      if (!c) {
+        const words = randomBytes(6).toString('hex').toUpperCase();
+        c = `${words.slice(0, 4)}-${words.slice(4, 8)}-${words.slice(8, 12)}`;
+        meta.set('setup_code', c);
+      }
+      return c;
+    },
+    checkSetupCode(given) {
+      const want = Buffer.from(S.setupCode().replace(/[^A-Z0-9]/gi, '').toUpperCase());
+      const got = Buffer.from(String(given ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase());
+      return got.length === want.length && timingSafeEqual(got, want);
+    },
+
+    // ---- request nonces: kept on disk so a request can't be replayed after a restart ----
+    /** Records a nonce; false if it was seen before (and hasn't expired). */
+    useNonce(k, expires) {
+      db.prepare('DELETE FROM nonces WHERE expires < ?').run(now());
+      try {
+        db.prepare('INSERT INTO nonces (k, expires) VALUES (?, ?)').run(k, expires);
+        return true;
+      } catch {
+        return false;
+      }
     },
   };
   return S;
