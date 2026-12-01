@@ -1,0 +1,15 @@
+# Plenty Connect with Docker Compose (Dockge, Portainer and the like take this file as it is).
+services:
+  plenty-connect:
+    image: ghcr.io/d-plenty/plenty-connect:latest
+    container_name: plenty-connect
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Australia/Brisbane
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp

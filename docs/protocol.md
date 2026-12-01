@@ -1,0 +1,92 @@
+# Plenty Connect protocol, v1
+
+What the Plenty apps and Plenty Connect say to each other. The Kotlin side lives in `plenty-apps`
+(`connect/`); this file and that code must agree.
+
+## Finding the server: at home and away
+
+A server has up to two addresses, set on its web page (Settings) or learnt the first time the page is opened:
+
+- **At home**: `http://` is allowed only here (a private IP like `192.168.1.20:8787`, a `.local` name, or Tailscale `100.x`).
+- **Away from home**: always `https://` (a domain behind Cloudflare Tunnel, a reverse proxy, or Tailscale Funnel).
+
+A phone tries the home address first with a short timeout (about 2 seconds), then the away address, and
+remembers which one worked so the next sync starts there. Same rules and wording as Restock.
+
+## Joining (QR code)
+
+The web page makes a join code (15 minutes, one use) and shows it as a QR code holding:
+
+```
+plentyconnect://join?s=<server id>&c=<code>&h=<home address>&a=<away address>
+```
+
+The phone makes its own P-256 key pair (Android Keystore; the private key never leaves the phone) and sends:
+
+```
+POST /api/v1/join
+{ "code": "...", "name": "Jess",            // a new person, or "person": "<id>" for an existing one
+  "device": { "name": "Jess's phone", "pub": "<SPKI, base64url>", "app": "talk", "version": "0.1.0" } }
+-> { serverId, deviceId, person: { id, name, admin }, house, addresses: { home, away } }
+```
+
+A code made for a person (on the web page, "Add a phone for Declan") joins that person; otherwise the phone gives a name.
+
+## Signing
+
+Every phone request after joining carries:
+
+```
+Authorization: PlentyConnect1 d=<device id>, t=<unix ms>, n=<16–48 char nonce>, s=<signature>
+```
+
+`s` is ECDSA P-256 / SHA-256 (DER, base64url) over:
+
+```
+plenty-connect-v1\n<METHOD>\n<path with query>\n<t>\n<n>\n<base64url(sha256(body))>
+```
+
+Refused (401): clock more than 10 minutes out (`clock`), nonce reused (`replay`), phone removed (`removed`), bad signature (`auth`).
+
+## Calls
+
+| Call | What |
+|---|---|
+| `GET /api/v1/hello?app=&version=` | Who I am, the household's people (for sharing), addresses, current `rev` |
+| `GET /api/v1/sync?c=contacts,calls&since=<rev>&limit=500` | Changes after `since` that this person can see. `{ changes, until, more }`. Keep asking with `since=until` while `more`. |
+| `POST /api/v1/sync` `{ changes: [...] }` | Send changes (max 1000). Each result is `{ok, rev}`, `{conflict, current}` or `{error}` |
+| `PUT /api/v1/files` (raw bytes, `Content-Type`) | Store a picture or attachment, `{ hash }` (sha256, base64url) |
+| `GET /api/v1/files/<hash>` | Get it back |
+| `POST /api/v1/leave` | This phone leaves the server |
+
+### A change
+
+```
+{ "c": "notes", "id": "<app's own id>", "base": <rev it was based on, 0 or missing if new>,
+  "share": "private" | "household" | "people:<id>,<id>"  (optionally ending ":view"),
+  "deleted": false, "data": { ... } }
+```
+
+- `base` must match the server's current `rev` for that record, or the answer is a **conflict** with the server's copy.
+  The app then merges (or keeps both, for notes) and sends again with the new `base`.
+- Only the owner (the person whose phone first sent it) can change `share` or delete.
+- `:view` means others can see it but not change it (`view-only`).
+
+## What's in a record
+
+| Collection | `data` |
+|---|---|
+| `contacts` | `{ name: {given, family, middle, prefix, suffix, display}, phones: [{type, number}], emails: [{type, address}], addresses: [{type, street, city, region, postcode, country}], org, birthday, notes, groups: [], photo: <file hash>, starred }` |
+| `calls` | `{ number, name, type: incoming\|outgoing\|missed\|rejected\|blocked, start: <ms>, duration: <s>, sim }` |
+| `messages` | `{ thread, addresses: [], type: in\|out, body, date: <ms>, read, sim, parts: [{type, file: <hash>, name}] }` |
+| `calendars` | `{ name, color, kind: own\|link\|holidays\|birthdays, url (links), refresh }` |
+| `events` | `{ calendar, title, start: <ms>, end: <ms>, allDay, tz, location, notes, rrule, reminders: [<minutes before>] }` |
+| `notes` | `{ path: "Folder/Sub/Title.md", text, tags: [], pinned, locked, files: [<hash>] }` (locked notes: `text` is sealed on the phone) |
+| `todo` | `{ list, title, done, due: <ms>, notes, order, ha: <Home Assistant item uid> }` |
+| `places` | `{ list, name, lat, lon, note, color }` |
+| `tracks` | `{ name, file: <hash of .gpx>, length, start }` |
+| `settings` | `{ app, values: {...} }` |
+
+## Errors
+
+Every error is `{ error: <code>, message: <plain words to show the person> }` with an HTTP status.

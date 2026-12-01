@@ -1,0 +1,357 @@
+// The HTTP API: /api/v1/... (docs/protocol.md has the full list).
+//   Anyone:  health, about, setup (only before there's a household), web login, join (with a code)
+//   Phones:  hello, sync (get and send), files, leave
+//   Browser: everything on the web page (signed in with the household passphrase)
+
+import { randomBytes } from 'node:crypto';
+import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
+import { COLLECTIONS, isCollection, parseShare, b64u } from './store.mjs';
+import { cleanAddress, placeOf } from './addr.mjs';
+import { isHomeAddress } from './net.mjs';
+import { toDownload } from './download.mjs';
+
+export const VERSION = '0.1.0';
+const INVITE_TTL = 15 * 60 * 1000;
+const SESSION_TTL = 30 * 24 * 3600 * 1000;
+const COOKIE = 'plenty_session';
+const NAME_MAX = 60;
+
+const cleanName = (n, what = 'name') => {
+  const s = String(n ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) throw new HttpError(400, 'name', `Give it a ${what}.`);
+  if (s.length > NAME_MAX) throw new HttpError(400, 'name', `Keep the ${what} under ${NAME_MAX} characters.`);
+  return s;
+};
+
+export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
+  const phoneAuth = makePhoneAuth(S, { now });
+  const fails = new Map(); // ip -> { n, until }
+
+  const cookieOf = (req) => {
+    const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)`).exec(String(req.headers.cookie ?? ''));
+    return m ? m[1] : null;
+  };
+  const needWeb = (req) => {
+    const t = cookieOf(req);
+    if (!t || !S.session(t)) throw new HttpError(401, 'signin', 'Sign in with the household passphrase.');
+    return t;
+  };
+  const newSession = (res, req) => {
+    const token = b64u(randomBytes(32));
+    S.addSession(token, SESSION_TTL, String(req.headers['user-agent'] ?? '').slice(0, 120));
+    const secure = req.socket?.encrypted || /https/i.test(String(req.headers['x-forwarded-proto'] ?? '')) ? '; Secure' : '';
+    res.setHeader('Set-Cookie', `${COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_TTL / 1000}${secure}`);
+  };
+  const slowDown = (ip) => {
+    const f = fails.get(ip);
+    if (f && f.until > now()) throw new HttpError(429, 'slow', 'Too many wrong tries. Wait a minute and try again.');
+  };
+  const failed = (ip) => {
+    const f = fails.get(ip) ?? { n: 0, until: 0 };
+    f.n += 1;
+    if (f.n >= 5) f.until = now() + Math.min(60_000 * 2 ** (f.n - 5), 3600_000);
+    fails.set(ip, f);
+  };
+
+  const addresses = () => {
+    const h = S.house() ?? {};
+    return { home: h.home || null, away: h.away || null };
+  };
+  /** The link a phone gets from a QR code. */
+  const joinLink = (code) => {
+    const a = addresses();
+    const q = new URLSearchParams({ s: S.serverId, c: code });
+    if (a.home) q.set('h', a.home);
+    if (a.away) q.set('a', a.away);
+    return `plentyconnect://join?${q}`;
+  };
+  /** Learn a home or away address from how the page was opened, if we don't have one. */
+  const learnAddress = (req) => {
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    if (!host) return;
+    const proto = /https/i.test(String(req.headers['x-forwarded-proto'] ?? '')) || req.socket?.encrypted ? 'https' : 'http';
+    const p = placeOf(`${proto}://${host}`, isHomeAddress);
+    const h = S.house();
+    if (!p || !h) return;
+    if (p.home && !p.loop && !h.home) h.home = p.home;
+    else if (p.home && p.loop && !h.home) h.home = p.home;
+    if (p.away && !h.away) h.away = p.away;
+    S.setHouse(h);
+  };
+
+  const personOut = (p) => p && { id: p.id, name: p.name, admin: !!p.admin };
+  const deviceOut = (d) => ({ id: d.id, name: d.name, person: d.person, app: d.app, version: d.version, apps: d.apps, added: d.added, seen: d.seen, synced: d.synced, removed: d.removed ?? null });
+
+  const checkShare = (share) => {
+    const s = parseShare(share);
+    if (s.kind === 'people') {
+      if (!s.people.length) throw new HttpError(400, 'share', 'Pick at least one person to share with.');
+      for (const id of s.people) if (!S.person(id)) throw new HttpError(400, 'share', "One of those people isn't on this server any more.");
+      return `people:${[...new Set(s.people)].join(',')}${s.view ? ':view' : ''}`;
+    }
+    return s.kind === 'household' ? `household${s.view ? ':view' : ''}` : 'private';
+  };
+
+  // ---------------------------------------------------------------- routes
+  const routes = [];
+  const on = (method, pattern, kind, fn) => routes.push({ method, re: new RegExp(`^${pattern}$`), kind, fn });
+
+  // ---- anyone ----
+  on('GET', '/api/v1/health', 'open', () => ({ ok: true, version: VERSION }));
+  on('GET', '/api/v1/about', 'open', () => {
+    const h = S.house();
+    return { name: 'Plenty Connect', version: VERSION, serverId: S.serverId, setUp: !!h, house: h ? h.name : null };
+  });
+
+  on('POST', '/api/v1/setup', 'open', ({ body, req, res }) => {
+    if (S.house()) throw new HttpError(409, 'set-up', 'This server is already set up. Sign in with the household passphrase.');
+    const problem = passphraseProblem(body.passphrase);
+    if (problem) throw new HttpError(400, 'passphrase', problem);
+    const name = cleanName(body.houseName ?? 'Home', 'household name');
+    const you = cleanName(body.yourName, 'name');
+    S.setHouse({ name, pass: hashPassphrase(body.passphrase), home: null, away: null, made: now(), backups: { keepMonths: 3 }, ha: null });
+    const p = S.addPerson(you, true);
+    learnAddress(req);
+    S.note('set-up', { by: p.id });
+    newSession(res, req);
+    return { ok: true, house: name, person: personOut(p) };
+  });
+
+  on('POST', '/api/v1/web/login', 'open', ({ body, req, res, ip }) => {
+    const h = S.house();
+    if (!h) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+    slowDown(ip);
+    if (!checkPassphrase(body.passphrase, h.pass)) {
+      failed(ip);
+      S.note('sign-in-failed', { ip });
+      throw new HttpError(401, 'passphrase', "That passphrase isn't right.");
+    }
+    fails.delete(ip);
+    learnAddress(req);
+    newSession(res, req);
+    S.note('signed-in', { ip });
+    return { ok: true };
+  });
+
+  on('POST', '/api/v1/join', 'open', ({ body, ip }) => {
+    const h = S.house();
+    if (!h) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+    slowDown(ip);
+    const inv = S.peekInvite(body.code);
+    if (!inv) {
+      failed(ip);
+      throw new HttpError(403, 'code', 'That code has run out or was already used. Show a new QR code on the server\'s web page.');
+    }
+    const dev = body.device ?? {};
+    checkPublicKey(dev.pub);
+    const devName = cleanName(dev.name, 'phone name');
+    let person = inv.person ? S.person(inv.person) : null;
+    if (!person && body.person) person = S.person(String(body.person));
+    if (!person) person = S.addPerson(cleanName(body.name, 'name'));
+    const d = S.addDevice({ person: person.id, name: devName, pub: dev.pub, app: String(dev.app ?? '').slice(0, 40) || null, version: String(dev.version ?? '').slice(0, 20) || null });
+    if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
+    S.note('phone-joined', { device: d.id, person: person.id, ip });
+    return { ok: true, serverId: S.serverId, deviceId: d.id, person: personOut(person), house: h.name, addresses: addresses() };
+  });
+
+  // ---- phones ----
+  on('GET', '/api/v1/hello', 'phone', ({ dev, query }) => {
+    const h = S.house();
+    S.touchDevice(dev.id, { app: query.get('app') || undefined, version: query.get('version') || undefined });
+    return {
+      serverId: S.serverId,
+      version: VERSION,
+      house: h.name,
+      you: { device: dev.id, person: personOut(S.person(dev.person)) },
+      people: S.people().map(personOut),
+      addresses: addresses(),
+      rev: S.rev(),
+      collections: Object.keys(COLLECTIONS),
+      backups: h.backups,
+    };
+  });
+
+  on('GET', '/api/v1/sync', 'phone', ({ dev, query }) => {
+    const colls = String(query.get('c') ?? '').split(',').filter(Boolean);
+    if (!colls.length || !colls.every(isCollection)) throw new HttpError(400, 'collections', 'Ask for at least one known collection.');
+    const since = Number(query.get('since') ?? 0);
+    if (!Number.isInteger(since) || since < 0) throw new HttpError(400, 'since', 'since must be a whole number.');
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? 500) || 500, 1), 2000);
+    const out = S.changes(dev.person, colls, since, limit);
+    S.touchDevice(dev.id, { synced: now() });
+    return out;
+  });
+
+  on('POST', '/api/v1/sync', 'phone', ({ dev, body }) => {
+    const list = Array.isArray(body.changes) ? body.changes : null;
+    if (!list) throw new HttpError(400, 'changes', 'Send { changes: [...] }.');
+    if (list.length > 1000) throw new HttpError(413, 'too-many', 'Send at most 1000 changes at a time.');
+    const results = S.tx(() => list.map((ch) => {
+      const c = String(ch.c ?? '');
+      const id = String(ch.id ?? '');
+      if (!isCollection(c) || !/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) return { c, id, error: 'bad' };
+      const cur = S.getRecord(c, id);
+      const base = ch.base == null ? 0 : Number(ch.base);
+      if (cur && cur.rev !== base) {
+        if (!S.canSee(dev.person, cur.owner, cur.share)) return { c, id, error: 'taken' };
+        return { c, id, conflict: true, current: { rev: cur.rev, deleted: !!cur.deleted, share: cur.share, owner: cur.owner, data: S.readData(cur) } };
+      }
+      if (!cur && base !== 0) return { c, id, conflict: true, current: null };
+      if (cur && !S.canEdit(dev.person, cur.owner, cur.share)) return { c, id, error: 'view-only' };
+      const isOwner = !cur || cur.owner === dev.person;
+      let share = cur ? cur.share : 'private';
+      if (ch.share != null) {
+        if (!isOwner) return { c, id, error: 'not-owner' };
+        try {
+          share = checkShare(ch.share);
+        } catch (e) {
+          return { c, id, error: e.code };
+        }
+      }
+      if (ch.deleted && !isOwner) return { c, id, error: 'not-owner' };
+      if (!ch.deleted && (ch.data == null || typeof ch.data !== 'object')) return { c, id, error: 'no-data' };
+      const rev = S.putRecord({ coll: c, id, owner: cur ? cur.owner : dev.person, share, deleted: !!ch.deleted, data: ch.data, by: dev.id });
+      return { c, id, ok: true, rev };
+    }));
+    S.touchDevice(dev.id, { synced: now() });
+    return { results, rev: S.rev() };
+  });
+
+  on('PUT', '/api/v1/files', 'phone-raw', ({ dev, raw, req }) => {
+    if (!raw.length) throw new HttpError(400, 'empty', 'That file is empty.');
+    const hash = S.putFile(raw, { type: String(req.headers['content-type'] ?? 'application/octet-stream').slice(0, 100), owner: dev.person });
+    return { hash, size: raw.length };
+  });
+  on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})', 'phone', ({ m }) => {
+    const f = S.getFile(m[1]);
+    if (!f) throw new HttpError(404, 'not-found', "That file isn't on the server.");
+    return { $file: f.bytes, type: f.type || 'application/octet-stream' };
+  });
+
+  on('POST', '/api/v1/leave', 'phone', ({ dev }) => {
+    S.removeDevice(dev.id);
+    S.note('phone-left', { device: dev.id });
+    return { ok: true };
+  });
+
+  // ---- the web page ----
+  on('POST', '/api/v1/web/logout', 'web', ({ token, res }) => {
+    S.dropSession(token);
+    res.setHeader('Set-Cookie', `${COOKIE}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0`);
+    return { ok: true };
+  });
+
+  on('GET', '/api/v1/web/overview', 'web', () => {
+    const h = S.house();
+    const devices = S.devices();
+    const lastSync = devices.reduce((m, d) => Math.max(m, d.synced ?? 0), 0) || null;
+    const counts = {};
+    for (const r of S.counts()) counts[r.coll] = (counts[r.coll] ?? 0) + r.n;
+    return {
+      house: h.name,
+      version: VERSION,
+      addresses: addresses(),
+      phones: devices.map(deviceOut),
+      people: S.people().map(personOut),
+      lastSync,
+      storage: S.storage(),
+      counts,
+      collections: COLLECTIONS,
+      backups: h.backups,
+    };
+  });
+
+  on('POST', '/api/v1/web/invite', 'web', ({ body }) => {
+    const person = body.person ? S.person(String(body.person)) : null;
+    if (body.person && !person) throw new HttpError(400, 'person', "That person isn't on this server.");
+    const a = addresses();
+    if (!a.home && !a.away) throw new HttpError(409, 'address', 'Add the server\'s address at home or away from home first, so phones know where to find it.');
+    const code = b64u(randomBytes(18));
+    S.addInvite(code, { person: person?.id ?? null, ttlMs: INVITE_TTL });
+    return { code, link: joinLink(code), expires: now() + INVITE_TTL, addresses: a, person: personOut(person) };
+  });
+
+  on('PUT', '/api/v1/web/addresses', 'web', ({ body }) => {
+    const home = cleanAddress(body.home, 'home', isHomeAddress);
+    const away = cleanAddress(body.away, 'away', isHomeAddress);
+    if (home.error) throw new HttpError(400, 'home', home.error);
+    if (away.error) throw new HttpError(400, 'away', away.error);
+    const h = S.house();
+    h.home = home.value;
+    h.away = away.value;
+    S.setHouse(h);
+    return { ok: true, addresses: addresses() };
+  });
+
+  on('PATCH', '/api/v1/web/phones/(dev_[A-Za-z0-9_-]{12})', 'web', ({ m, body }) => {
+    if (!S.device(m[1])) throw new HttpError(404, 'not-found', "That phone isn't on this server.");
+    S.renameDevice(m[1], cleanName(body.name, 'phone name'));
+    return { ok: true };
+  });
+  on('DELETE', '/api/v1/web/phones/(dev_[A-Za-z0-9_-]{12})', 'web', ({ m }) => {
+    if (!S.device(m[1])) throw new HttpError(404, 'not-found', "That phone isn't on this server.");
+    S.removeDevice(m[1]);
+    S.note('phone-removed', { device: m[1] });
+    return { ok: true };
+  });
+
+  on('POST', '/api/v1/web/people', 'web', ({ body }) => ({ person: personOut(S.addPerson(cleanName(body.name, 'name'))) }));
+  on('PATCH', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, body }) => {
+    if (!S.person(m[1])) throw new HttpError(404, 'not-found', "That person isn't on this server.");
+    S.renamePerson(m[1], cleanName(body.name, 'name'));
+    return { ok: true };
+  });
+
+  on('POST', '/api/v1/web/passphrase', 'web', ({ body }) => {
+    const h = S.house();
+    if (!checkPassphrase(body.current, h.pass)) throw new HttpError(401, 'passphrase', "The current passphrase isn't right.");
+    const problem = passphraseProblem(body.passphrase);
+    if (problem) throw new HttpError(400, 'passphrase', problem);
+    h.pass = hashPassphrase(body.passphrase);
+    S.setHouse(h);
+    S.dropAllSessions();
+    S.note('passphrase-changed');
+    return { ok: true, signedOut: true };
+  });
+
+  /** Download one kind of data: everything on the server, or one person's. */
+  on('GET', '/api/v1/web/download/([a-z]+)', 'web', ({ m, query }) => {
+    const coll = m[1];
+    if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
+    const person = query.get('person') || '*';
+    if (person !== '*' && !S.person(person)) throw new HttpError(404, 'not-found', "That person isn't on this server.");
+    const rows = S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person);
+    const out = toDownload(coll, rows);
+    return { $file: out.bytes, type: out.type, name: `plenty-${coll}-${new Date(now()).toISOString().slice(0, 10)}.${out.ext}` };
+  });
+
+  // ---------------------------------------------------------------- dispatch
+  return async function handle(req, res, url, readBody) {
+    const route = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
+    if (!route) {
+      const known = routes.some((r) => r.re.test(url.pathname));
+      throw new HttpError(known ? 405 : 404, known ? 'method' : 'not-found', known ? 'Not allowed.' : 'Nothing here.');
+    }
+    const m = route.re.exec(url.pathname);
+    const ip = req.socket?.remoteAddress ?? '';
+    const raw = await readBody(route.kind === 'phone-raw' ? 50 * 1024 * 1024 : 8 * 1024 * 1024);
+    let body = {};
+    if (route.kind !== 'phone-raw' && raw.length) {
+      try {
+        body = JSON.parse(raw.toString('utf8'));
+      } catch {
+        throw new HttpError(400, 'json', "That isn't valid JSON.");
+      }
+    }
+    const ctx = { req, res, m, body, raw, query: url.searchParams, ip };
+    if (route.kind === 'phone' || route.kind === 'phone-raw') {
+      if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+      ctx.dev = phoneAuth(req, url.pathname + url.search, raw);
+      S.touchDevice(ctx.dev.id, { ip });
+    } else if (route.kind === 'web') {
+      if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+      ctx.token = needWeb(req);
+    }
+    return route.fn(ctx);
+  };
+}
