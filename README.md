@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Your household's own server.</strong><br>
-  The household server for the Plenty apps. Free and open source, for Android.
+  Free and open source, for Android. Private by design: no account, no ads, no tracking.
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 Run Plenty Connect at home, on any NAS, mini PC or old laptop with Docker, and every phone in the house syncs and backs up through it. No account, no cloud, no tracking: everything stays on your server.
 
-> **Testing.** Plenty Connect is at version 0.2.1. It works, but expect rough edges, and back up anything important. Images tagged "(testing)" may not have been tried on a server yet.
+> **Testing.** Plenty Connect is in testing (versions 0.x; the badge above shows the newest). It works, but expect rough edges, and back up anything important. Images tagged "(testing)" may not have been tried on a server yet.
 
 ## What it does
 
@@ -59,8 +59,13 @@ services:
       - ./data:/data
 ```
 
-Open `http://<your server>:8787`, set up your household and passphrase, then scan the QR code from any Plenty app
+Open `http://<your server>:8787`. The first time, it asks for the **setup code** from the server's log (in Dockge:
+open the container's log and look for "setup code"; or set `PLENTY_SETUP_CODE`), so nobody else can claim your
+server first. Then set up your household and passphrase, and scan the QR code from any Plenty app
 (Settings → Plenty Connect).
+
+Every option is in [docs/configuration.md](docs/configuration.md), with a hardened compose file; every route is in
+[docs/api.md](docs/api.md).
 
 Keep `data/keys.json` safe: without it the data can't be read. To keep the key off the data disk, put it in a file and
 set `PLENTY_DATA_KEY_FILE`. To update, pull the newest image and restart (in Dockge: **Update**).

@@ -6,6 +6,11 @@
 //   2. Home Assistant's lists are read back, and anything that changed there is written as a to-do record.
 // Phone changes go first, so a change on a phone is never undone by an older copy from Home Assistant.
 // Due dates sync; reminders and repeats stay on each phone (they're not in Home Assistant's to-do lists).
+//
+// Calendars (when turned on): Home Assistant's calendars are read every cycle (a month back to a year ahead) and
+// shown in Plenty Calendar as household calendars, view-only. Change those events in Home Assistant or the
+// calendar it comes from (Google, CalDAV, Local Calendar...). Notes have nothing to sync with: Home Assistant has
+// no notes.
 
 import { seal, open, b64u, sha256 } from './store.mjs';
 import { HttpError } from './auth.mjs';
@@ -77,18 +82,104 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     saveCfg(null);
     S.note('ha-disconnected');
   }
-  function setLists({ lists, auto }) {
+  function setLists({ lists, auto, calendars, calendarSync }) {
     const ha = cfg();
     if (!ha) throw new HttpError(409, 'ha-off', 'Connect Home Assistant first.');
     for (const [entity, on] of Object.entries(lists ?? {})) if (ha.lists[entity]) ha.lists[entity].on = !!on;
     if (auto != null) ha.auto = !!auto;
+    ha.calendars ??= {};
+    for (const [entity, on] of Object.entries(calendars ?? {})) if (ha.calendars[entity]) ha.calendars[entity].on = !!on;
+    if (calendarSync != null) {
+      ha.calendarSync = !!calendarSync;
+      // turning it off takes the calendars off the phones
+      if (!ha.calendarSync) for (const entity of Object.keys(ha.calendars)) dropCalendar(entity);
+    }
+    for (const [entity, c] of Object.entries(ha.calendars)) if (!c.on) dropCalendar(entity);
     saveCfg(ha);
     return status();
   }
   function status() {
     const ha = cfg();
     if (!ha) return { connected: false };
-    return { connected: true, url: ha.url, auto: ha.auto, lists: Object.entries(ha.lists).map(([entity, l]) => ({ entity, name: l.name, on: l.on })), lastOk: ha.lastOk, error: ha.error };
+    return {
+      connected: true, url: ha.url, auto: ha.auto, lists: Object.entries(ha.lists).map(([entity, l]) => ({ entity, name: l.name, on: l.on })),
+      calendarSync: !!ha.calendarSync, calendars: Object.entries(ha.calendars ?? {}).map(([entity, c]) => ({ entity, name: c.name, on: c.on, count: c.count ?? 0 })),
+      lastOk: ha.lastOk, error: ha.error,
+    };
+  }
+
+  // ---------------------------------------------------------------- calendars
+  // Records the phones already know how to show: a calendar "ha.<cal>" and events "ha.<event>" whose data.calendar
+  // is "<cal>", owned by "ha" and shared view-only with the household.
+  const HA_OWNER = 'ha';
+  const SHARE = 'household:view';
+  const calKey = (entity) => `c${b64u(sha256(`cal\n${entity}`)).slice(0, 14)}`;
+  const calRecord = (entity) => `ha.${calKey(entity)}`;
+  const eventPrefix = (entity) => `ha.e${calKey(entity).slice(1, 9)}`;
+  const DAY = 86_400_000;
+
+  function dropCalendar(entity) {
+    const id = calRecord(entity);
+    const cur = S.getRecord('calendars', id);
+    if (cur && !cur.deleted) S.putRecord({ coll: 'calendars', id, owner: HA_OWNER, share: SHARE, deleted: true, data: null, by: 'ha' });
+    const old = S.db.prepare("SELECT id FROM records WHERE coll = 'events' AND id LIKE ? AND deleted = 0").all(`${eventPrefix(entity)}%`);
+    for (const o of old) S.putRecord({ coll: 'events', id: o.id, owner: HA_OWNER, share: SHARE, deleted: true, data: null, by: 'ha' });
+  }
+
+  const when = (x) => {
+    if (!x) return { ms: null, allDay: false };
+    if (typeof x === 'string') return x.length === 10 ? { ms: Date.parse(`${x}T00:00:00Z`), allDay: true } : { ms: Date.parse(x), allDay: false };
+    if (x.date) return { ms: Date.parse(`${x.date}T00:00:00Z`), allDay: true };
+    if (x.dateTime) return { ms: Date.parse(x.dateTime), allDay: false };
+    return { ms: null, allDay: false };
+  };
+
+  async function syncCalendars(ha, did) {
+    const found = (await call(ha, 'GET', '/api/calendars')) ?? [];
+    for (const c of found) {
+      if (!/^calendar\.[a-z0-9_]+$/.test(c.entity_id ?? '')) continue;
+      ha.calendars[c.entity_id] ??= { name: c.name ?? c.entity_id, on: true };
+      ha.calendars[c.entity_id].name = c.name ?? ha.calendars[c.entity_id].name;
+    }
+    const from = new Date(now() - 31 * DAY).toISOString();
+    const to = new Date(now() + 366 * DAY).toISOString();
+    for (const [entity, c] of Object.entries(ha.calendars)) {
+      if (!c.on || !found.some((f) => f.entity_id === entity)) {
+        dropCalendar(entity);
+        continue;
+      }
+      const calId = calRecord(entity);
+      const calData = { name: c.name, color: c.color ?? null, kind: 'ha', entity };
+      const cur = S.getRecord('calendars', calId);
+      const curData = cur && !cur.deleted ? S.readData(cur) : null;
+      if (!curData || JSON.stringify(curData) !== JSON.stringify(calData)) S.putRecord({ coll: 'calendars', id: calId, owner: HA_OWNER, share: SHARE, deleted: false, data: calData, by: 'ha' });
+      const events = (await call(ha, 'GET', `/api/calendars/${encodeURIComponent(entity)}?start=${encodeURIComponent(from)}&end=${encodeURIComponent(to)}`)) ?? [];
+      const keep = new Set();
+      const prefix = eventPrefix(entity);
+      for (const ev of events.slice(0, 20000)) {
+        const s = when(ev.start);
+        const e = when(ev.end);
+        if (s.ms == null || Number.isNaN(s.ms)) continue;
+        const id = `${prefix}${b64u(sha256(`${ev.uid ?? ev.summary}\n${ev.recurrence_id ?? ''}\n${ev.uid ? '' : s.ms}`)).slice(0, 20)}`;
+        keep.add(id);
+        // all-day ends are the day after in Home Assistant; Plenty Calendar keeps the last day
+        const end = e.ms == null || Number.isNaN(e.ms) ? s.ms : (s.allDay ? Math.max(s.ms, e.ms - DAY) : e.ms);
+        const data = { calendar: calKey(entity), title: String(ev.summary ?? ''), start: s.ms, end, allDay: s.allDay, tz: null, location: ev.location ?? null, notes: ev.description ?? null, readOnly: true };
+        const old = S.getRecord('events', id);
+        const oldData = old && !old.deleted ? S.readData(old) : null;
+        if (!oldData || JSON.stringify(oldData) !== JSON.stringify(data)) {
+          S.putRecord({ coll: 'events', id, owner: HA_OWNER, share: SHARE, deleted: false, data, by: 'ha' });
+          did.calendar++;
+        }
+      }
+      const gone = S.db.prepare("SELECT id FROM records WHERE coll = 'events' AND id LIKE ? AND deleted = 0").all(`${prefix}%`);
+      for (const o of gone) {
+        if (keep.has(o.id)) continue;
+        S.putRecord({ coll: 'events', id: o.id, owner: HA_OWNER, share: SHARE, deleted: true, data: null, by: 'ha' });
+        did.calendar++;
+      }
+      c.count = keep.size;
+    }
   }
 
   const recordId = (entity, uid) => `ha_${b64u(sha256(`${entity}\n${uid}`)).slice(0, 22)}`;
@@ -110,7 +201,7 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     const ha = cfg();
     if (!ha || running) return null;
     running = true;
-    const did = { sent: 0, read: 0 };
+    const did = { sent: 0, read: 0, calendar: 0 };
     try {
       // 0. new lists in Home Assistant
       if (ha.auto) {
@@ -188,6 +279,9 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
           delete ha.map[key];
         }
       }
+      // 3. Home Assistant calendars -> household calendars (view-only)
+      ha.calendars ??= {};
+      if (ha.calendarSync) await syncCalendars(ha, did);
       ha.rev = S.rev();
       ha.lastOk = now();
       ha.error = null;
