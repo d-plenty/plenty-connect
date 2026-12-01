@@ -12,6 +12,7 @@ import { makeHA } from './ha.mjs';
 import { makeLinks } from './links.mjs';
 import { makeBackups } from './backup.mjs';
 import { makeMaps } from './maps.mjs';
+import { BOX_HEADER, parseBoxHeader, boxKeys, sealBox, openBox } from './box.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(HERE, '..', 'public');
@@ -48,9 +49,17 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   const timer = timers ? setInterval(work, 60_000) : null;
   timer?.unref();
 
-  const send = (res, status, obj, extra = {}) => {
-    const body = Buffer.from(JSON.stringify(obj));
-    res.writeHead(status, { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': body.length, ...extra });
+  // `box`: the answer key when the phone sent an encrypted request (box.mjs); the answer is encrypted too.
+  const send = (res, status, obj, extra = {}, box = null) => {
+    let body = Buffer.from(JSON.stringify(obj));
+    const headers = { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra };
+    if (box) {
+      body = sealBox(box, body);
+      headers['X-Plenty-Box'] = 'v1';
+      headers['Content-Type'] = 'application/octet-stream';
+    }
+    headers['Content-Length'] = body.length;
+    res.writeHead(status, headers);
     res.end(body);
   };
 
@@ -80,21 +89,42 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
     });
 
     if (url.pathname.startsWith('/api/')) {
+      // An encrypted request: open the body, and encrypt the answer.
+      let box = null;
       try {
-        const out = await handle(req, res, url, readBody);
+        const phoneKey = parseBoxHeader(req.headers[BOX_HEADER]);
+        if (phoneKey) box = boxKeys(S.boxKey.priv, S.boxKey.pub, phoneKey);
+      } catch {
+        return send(res, 400, { error: 'box', message: "That request's encryption couldn't be read. Update the app, or join the server again." });
+      }
+      const read = box
+        ? async (limit) => {
+            const blob = await readBody(limit + 28);
+            if (!blob.length) return blob;
+            try {
+              return openBox(box.req, blob);
+            } catch {
+              throw new HttpError(400, 'box', "That request's encryption couldn't be read. Update the app, or join the server again.");
+            }
+          }
+        : readBody;
+      try {
+        const out = await handle(req, res, url, read, { boxed: !!box });
         if (out && out.$handled) return;
         if (out && out.$file) {
-          const headers = { ...SECURITY, 'Content-Type': out.type, 'Content-Length': out.$file.length, 'Cache-Control': 'no-store' };
+          const file = box ? sealBox(box.res, out.$file) : out.$file;
+          const headers = { ...SECURITY, 'Content-Type': box ? 'application/octet-stream' : out.type, 'Content-Length': file.length, 'Cache-Control': 'no-store' };
+          if (box) headers['X-Plenty-Box'] = 'v1';
           if (out.name) headers['Content-Disposition'] = `attachment; filename="${out.name.replace(/[^A-Za-z0-9._-]/g, '_')}"`;
           res.writeHead(200, headers);
-          return res.end(out.$file);
+          return res.end(file);
         }
-        return send(res, 200, out ?? { ok: true });
+        return send(res, 200, out ?? { ok: true }, {}, box?.res);
       } catch (e) {
         if (res.headersSent) return res.destroy();
-        if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message });
+        if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message }, {}, box?.res);
         log('plenty-connect: error', req.method, url.pathname, e);
-        return send(res, 500, { error: 'server', message: 'Something went wrong on the server. Check its log.' });
+        return send(res, 500, { error: 'server', message: 'Something went wrong on the server. Check its log.' }, {}, box?.res);
       }
     }
     // The web page: files from public/, and index.html for everything else.
