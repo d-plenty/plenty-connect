@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="54" viewBox="0 0 220 54" role="img" aria-label="Download the APK from GitHub">
+  <title>Download the APK from GitHub</title>
+  <rect x="0.5" y="0.5" width="219" height="53" rx="9" fill="#000" stroke="#a6a6a6"/>
+  <g fill="none" stroke="#3DDC97" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M26 11v20M18 24l8 8 8-8M15 41h22"/></g>
+  <g fill="#fff" font-family="Roboto, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="52" y="22" font-size="10" letter-spacing="0.6">DOWNLOAD THE APK</text>
+    <text x="52" y="42" font-size="20" font-weight="600">GitHub</text>
+  </g>
+</svg>

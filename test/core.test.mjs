@@ -32,7 +32,7 @@ function phone() {
 
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'pc-'));
-  ({ server } = makeServer({ dataDir: dir, log: () => {} }));
+  ({ server } = makeServer({ dataDir: dir, env: { PLENTY_SETUP_CODE: 'ABCD-EFGH-IJKL' }, log: () => {} }));
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -46,13 +46,18 @@ let declan, jess, declanId;
 test('set up the household', async () => {
   const about = await req('GET', '/api/v1/about');
   assert.equal(about.json.setUp, false);
-  const weak = await req('POST', '/api/v1/setup', { body: { houseName: 'Home', yourName: 'Declan', passphrase: 'short' } });
+  // nobody can claim a new server without the setup code from its log
+  const noCode = await req('POST', '/api/v1/setup', { body: { houseName: 'Evil', yourName: 'Mallory', passphrase: 'bin night kettle reef' } });
+  assert.equal(noCode.status, 403);
+  const wrongCode = await req('POST', '/api/v1/setup', { body: { setupCode: 'AAAA-BBBB-CCCC', houseName: 'Evil', yourName: 'Mallory', passphrase: 'bin night kettle reef' } });
+  assert.equal(wrongCode.status, 403);
+  const weak = await req('POST', '/api/v1/setup', { body: { setupCode: 'abcd efgh ijkl', houseName: 'Home', yourName: 'Declan', passphrase: 'short' } });
   assert.equal(weak.status, 400);
-  const r = await req('POST', '/api/v1/setup', { body: { houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' } });
+  const r = await req('POST', '/api/v1/setup', { body: { setupCode: 'abcd efgh ijkl', houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' } });
   assert.equal(r.status, 200);
   cookie = r.headers.get('set-cookie').split(';')[0];
   declanId = r.json.person.id;
-  const again = await req('POST', '/api/v1/setup', { body: { houseName: 'X', yourName: 'Y', passphrase: 'bin night kettle reef' } });
+  const again = await req('POST', '/api/v1/setup', { body: { setupCode: 'abcd efgh ijkl', houseName: 'X', yourName: 'Y', passphrase: 'bin night kettle reef' } });
   assert.equal(again.status, 409);
   const ov = await web('GET', '/api/v1/web/overview');
   assert.equal(ov.json.house, 'Home');

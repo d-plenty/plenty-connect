@@ -21,8 +21,14 @@ const SECURITY = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer',
   'X-Frame-Options': 'DENY',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()',
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
+
+/** Over https (directly or behind a proxy that says so), browsers are told to stay on https. */
+const hsts = (req) => (req?.socket?.encrypted || /^https$/i.test(String(req?.headers?.['x-forwarded-proto'] ?? '')) ? { 'Strict-Transport-Security': 'max-age=31536000' } : {});
 
 export function makeServer({ dataDir, env = process.env, now = () => Date.now(), log = (...a) => console.error(...a), fetchFn = fetch, timers = true } = {}) {
   const S = openStore(dataDir, { env, now });
@@ -30,7 +36,10 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   const links = makeLinks(S, { now, log, fetchFn });
   const backups = makeBackups(S, { now, log });
   const maps = makeMaps(S, { now });
-  const handle = makeApi(S, { now, log, ha, links, backups, maps });
+  const handle = makeApi(S, { now, log, ha, links, backups, maps, trustProxy: /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '')) });
+  // PLENTY_REQUIRE_ENCRYPTION=1: phones must use the encrypted link for everything (every app since 0.2.0 does).
+  const requireEncryption = /^(1|true|yes)$/i.test(String(env.PLENTY_REQUIRE_ENCRYPTION ?? ''));
+  if (!S.house()) log(`plenty-connect: not set up yet. Open the web page and use this setup code: ${S.setupCode()}`);
   // Every minute: Home Assistant, calendar links when due, and the nightly backup.
   let busy = false;
   const work = async () => {
@@ -52,7 +61,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   // `box`: the answer key when the phone sent an encrypted request (box.mjs); the answer is encrypted too.
   const send = (res, status, obj, extra = {}, box = null) => {
     let body = Buffer.from(JSON.stringify(obj));
-    const headers = { ...SECURITY, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra };
+    const headers = { ...SECURITY, ...hsts(res.req), 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...extra };
     if (box) {
       body = sealBox(box, body);
       headers['X-Plenty-Box'] = 'v1';
@@ -109,11 +118,11 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
           }
         : readBody;
       try {
-        const out = await handle(req, res, url, read, { boxed: !!box });
+        const out = await handle(req, res, url, read, { boxed: !!box, requireBox: requireEncryption });
         if (out && out.$handled) return;
         if (out && out.$file) {
           const file = box ? sealBox(box.res, out.$file) : out.$file;
-          const headers = { ...SECURITY, 'Content-Type': box ? 'application/octet-stream' : out.type, 'Content-Length': file.length, 'Cache-Control': 'no-store' };
+          const headers = { ...SECURITY, ...hsts(req), 'Content-Type': box ? 'application/octet-stream' : out.type, 'Content-Length': file.length, 'Cache-Control': 'no-store' };
           if (box) headers['X-Plenty-Box'] = 'v1';
           if (out.name) headers['Content-Disposition'] = `attachment; filename="${out.name.replace(/[^A-Za-z0-9._-]/g, '_')}"`;
           res.writeHead(200, headers);
@@ -129,12 +138,18 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
     }
     // The web page: files from public/, and index.html for everything else.
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method', message: 'Not allowed.' });
-    let path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, '');
+    let decoded;
+    try {
+      decoded = decodeURIComponent(url.pathname);
+    } catch {
+      return send(res, 400, { error: 'bad-url', message: "That address isn't valid." });
+    }
+    let path = normalize(decoded).replace(/^(\.\.[/\\])+/, '');
     let file = join(PUBLIC, path);
-    if (!file.startsWith(PUBLIC) || !existsSync(file) || statSync(file).isDirectory()) file = join(PUBLIC, 'index.html');
+    if (!file.startsWith(PUBLIC + '/') || !existsSync(file) || statSync(file).isDirectory()) file = join(PUBLIC, 'index.html');
     if (!existsSync(file)) return send(res, 404, { error: 'not-found', message: 'Nothing here.' });
     const body = readFileSync(file);
-    res.writeHead(200, { ...SECURITY, 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Content-Length': body.length, 'Cache-Control': extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600' });
+    res.writeHead(200, { ...SECURITY, ...hsts(req), 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream', 'Content-Length': body.length, 'Cache-Control': extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600' });
     res.end(req.method === 'HEAD' ? undefined : body);
   });
   server.requestTimeout = 120_000;

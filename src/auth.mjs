@@ -5,7 +5,8 @@
 //   Authorization: PlentyConnect1 d=<device id>, t=<unix ms>, n=<random nonce>, s=<signature>
 // The signature (ECDSA P-256 with SHA-256, DER, base64url) covers:
 //   "plenty-connect-v1\n" + METHOD + "\n" + path-with-query + "\n" + t + "\n" + n + "\n" + base64url(sha256(body))
-// A request more than 10 minutes off the server's clock, or a nonce seen before, is refused.
+// A request more than 10 minutes off the server's clock, or a nonce seen before (kept on disk, so also
+// across restarts), is refused.
 //
 // Browsers: the household passphrase (scrypt, only the hash is kept) gives a session cookie.
 
@@ -66,7 +67,8 @@ export function makePhoneAuth(S, { now = () => Date.now() } = {}) {
     if (!ok) throw new HttpError(401, 'auth', "That request isn't signed properly.");
     sweep();
     const nk = `${d.id}:${f.n}`;
-    if (seen.has(nk)) throw new HttpError(401, 'replay', 'That request was already used.');
+    // Seen in memory, or on disk (so a request copied before a restart can't be sent again after it).
+    if (seen.has(nk) || (S.useNonce && !S.useNonce(nk, t + SKEW_MS * 2))) throw new HttpError(401, 'replay', 'That request was already used.');
     seen.set(nk, t + SKEW_MS * 2);
     return d;
   };
