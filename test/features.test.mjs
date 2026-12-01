@@ -1,0 +1,229 @@
+// Home Assistant (two-way to-do lists), calendar links, backups, note history, phone backups and maps,
+// against a pretend Home Assistant and a pretend calendar website.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync, existsSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { generateKeyPairSync, sign, randomBytes, createHash } from 'node:crypto';
+import { makeServer } from '../src/server.mjs';
+import { signingString } from '../src/auth.mjs';
+import { parseIcs } from '../src/links.mjs';
+
+let dir, app, base, cookie, fake, fakeBase;
+let clock = Date.UTC(2026, 11, 1, 5, 0, 0); // 3 pm in Brisbane, so a backup is due
+
+// ---- pretend Home Assistant + calendar website ----
+const ha = { token: 'secret-token', lists: { 'todo.house': { name: 'House', items: [{ uid: 'u1', summary: 'Put the bins out', status: 'needs_action' }] }, 'todo.jess': { name: 'Jess', items: [] } }, next: 2 };
+const ICS = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:term1', 'SUMMARY:Term 1 starts', 'DTSTART;VALUE=DATE:20270127', 'DTEND;VALUE=DATE:20270128', 'END:VEVENT',
+  'BEGIN:VEVENT', 'UID:mtg', 'SUMMARY:Parent\\, teacher night', 'DTSTART;TZID=Australia/Brisbane:20270210T180000', 'DTEND;TZID=Australia/Brisbane:20270210T193000',
+  'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT30M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+function fakeServer() {
+  return createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const json = (o, st = 200) => {
+        res.writeHead(st, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(o));
+      };
+      if (req.url === '/school.ics') {
+        res.writeHead(200, { 'Content-Type': 'text/calendar' });
+        return res.end(ICS);
+      }
+      if (req.headers.authorization !== `Bearer ${ha.token}`) return json({ message: 'no' }, 401);
+      const b = body ? JSON.parse(body) : {};
+      if (req.url === '/api/states') return json(Object.entries(ha.lists).map(([e, l]) => ({ entity_id: e, attributes: { friendly_name: l.name } })).concat([{ entity_id: 'light.kitchen', attributes: {} }]));
+      const l = ha.lists[b.entity_id];
+      if (req.url.startsWith('/api/services/todo/get_items')) return json({ changed_states: [], service_response: { [b.entity_id]: { items: l.items } } });
+      if (req.url === '/api/services/todo/add_item') {
+        l.items.push({ uid: `u${ha.next++}`, summary: b.item, status: 'needs_action', ...(b.due_date ? { due: b.due_date } : {}) });
+        return json([]);
+      }
+      if (req.url === '/api/services/todo/update_item') {
+        const it = l.items.find((x) => x.uid === b.item);
+        if (b.rename) it.summary = b.rename;
+        if (b.status) it.status = b.status;
+        return json([]);
+      }
+      if (req.url === '/api/services/todo/remove_item') {
+        l.items = l.items.filter((x) => !b.item.includes(x.uid));
+        return json([]);
+      }
+      json({}, 404);
+    });
+  });
+}
+
+const req = async (method, path, { body, headers = {}, raw } = {}) => {
+  const r = await fetch(base + path, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: raw ?? (body ? JSON.stringify(body) : undefined), duplex: 'half' });
+  const type = r.headers.get('content-type') ?? '';
+  return { status: r.status, json: type.includes('json') ? await r.json() : null, buf: type.includes('json') ? null : Buffer.from(await r.arrayBuffer()) };
+};
+const web = (method, path, body) => req(method, path, { body, headers: { Cookie: cookie } });
+function phone() {
+  const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  const p = { pub: publicKey.export({ type: 'spki', format: 'der' }).toString('base64url') };
+  p.call = (method, path, body, { raw, sha } = {}) => {
+    const bytes = raw ?? (body ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0));
+    const t = String(clock);
+    const n = randomBytes(18).toString('base64url');
+    const s = sign('sha256', Buffer.from(signingString(method, path, t, n, bytes, sha)), privateKey).toString('base64url');
+    const headers = { Authorization: `PlentyConnect1 d=${p.id}, t=${t}, n=${n}, s=${s}`, 'Content-Type': 'application/octet-stream' };
+    if (sha) headers['X-Content-SHA256'] = sha;
+    return req(method, path, { raw: bytes.length ? bytes : undefined, headers });
+  };
+  return p;
+}
+let me;
+
+before(async () => {
+  fake = fakeServer();
+  await new Promise((r) => fake.listen(0, '127.0.0.1', r));
+  fakeBase = `http://127.0.0.1:${fake.address().port}`;
+  dir = mkdtempSync(join(tmpdir(), 'pcf-'));
+  app = makeServer({ dataDir: dir, log: () => {}, now: () => clock, timers: false });
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${app.server.address().port}`;
+  const s = await req('POST', '/api/v1/setup', { body: { houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' } });
+  const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: 'bin night kettle reef' }) });
+  cookie = r.headers.get('set-cookie').split(';')[0];
+  const inv = await web('POST', '/api/v1/web/invite', { person: s.json.person.id });
+  me = phone();
+  me.id = (await req('POST', '/api/v1/join', { body: { code: inv.json.code, device: { name: 'Phone', pub: me.pub, app: 'todo', version: '0.1.0' } } })).json.deviceId;
+});
+after(() => {
+  app.server.close();
+  fake.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('Home Assistant: a wrong token is refused in plain words', async () => {
+  const r = await web('PUT', '/api/v1/web/ha', { url: fakeBase, token: 'wrong' });
+  assert.equal(r.status, 400);
+  assert.match(r.json.message, /long-lived access token/);
+});
+
+test('Home Assistant: connects, finds only to-do lists, and keeps the token sealed', async () => {
+  const r = await web('PUT', '/api/v1/web/ha', { url: fakeBase + '/', token: ha.token });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.lists.map((l) => l.entity).sort(), ['todo.house', 'todo.jess']);
+  assert.equal(JSON.stringify(app.store.house()).includes(ha.token), false, 'token never stored in plain text');
+  const hello = await me.call('GET', '/api/v1/hello');
+  assert.equal(hello.json.homeAssistant.connected, true);
+});
+
+test('Home Assistant: its items come to phones, phone changes go back, both ways', async () => {
+  await app.ha.cycle();
+  let got = (await me.call('GET', '/api/v1/sync?c=todo&since=0')).json.changes;
+  const bins = got.find((c) => c.data.title === 'Put the bins out');
+  assert.ok(bins, 'HA item synced to the phone');
+  assert.equal(bins.share, 'household');
+  // phone ticks it off and adds one to Jess's list
+  const put = await me.call('POST', '/api/v1/sync', { changes: [
+    { c: 'todo', id: bins.id, base: bins.rev, data: { ...bins.data, done: true } },
+    { c: 'todo', id: 'phone-1', share: 'household', data: { list: 'Jess', title: 'Pick up parcel', done: false, dueDate: '2026-12-02' } },
+  ] });
+  assert.ok(put.json.results.every((r) => r.ok));
+  await app.ha.cycle();
+  assert.equal(ha.lists['todo.house'].items[0].status, 'completed');
+  const parcel = ha.lists['todo.jess'].items.find((x) => x.summary === 'Pick up parcel');
+  assert.ok(parcel, 'added in Home Assistant');
+  assert.equal(parcel.due, '2026-12-02');
+  // changed in Home Assistant (by voice, say) -> comes back to the phone, same record
+  parcel.summary = 'Pick up the parcel';
+  ha.lists['todo.house'].items.push({ uid: 'u99', summary: 'Water the garden', status: 'needs_action' });
+  await app.ha.cycle();
+  got = (await me.call('GET', '/api/v1/sync?c=todo&since=0')).json.changes;
+  assert.equal(got.find((c) => c.id === 'phone-1').data.title, 'Pick up the parcel');
+  assert.ok(got.find((c) => c.data?.title === 'Water the garden'));
+  // removed in Home Assistant -> removed on phones
+  ha.lists['todo.house'].items = ha.lists['todo.house'].items.filter((x) => x.uid !== 'u99');
+  await app.ha.cycle();
+  got = (await me.call('GET', '/api/v1/sync?c=todo&since=0')).json.changes;
+  assert.ok(!got.some((c) => c.data?.title === 'Water the garden'));
+  // deleted on the phone -> removed in Home Assistant
+  const cur = got.find((c) => c.id === 'phone-1');
+  await me.call('POST', '/api/v1/sync', { changes: [{ c: 'todo', id: 'phone-1', base: cur.rev, deleted: true }] });
+  await app.ha.cycle();
+  assert.ok(!ha.lists['todo.jess'].items.some((x) => x.summary === 'Pick up the parcel'));
+});
+
+test('Home Assistant: a list can be turned off', async () => {
+  const r = await web('PATCH', '/api/v1/web/ha', { lists: { 'todo.jess': false } });
+  assert.equal(r.json.lists.find((l) => l.entity === 'todo.jess').on, false);
+});
+
+test('calendar links: reads .ics properly (dates, time zones, escapes, alarms skipped)', () => {
+  const ev = parseIcs(ICS);
+  assert.equal(ev.length, 2);
+  assert.equal(ev[0].allDay, true);
+  assert.equal(new Date(ev[0].start).toISOString(), '2027-01-27T00:00:00.000Z');
+  assert.equal(ev[1].title, 'Parent, teacher night');
+  assert.equal(new Date(ev[1].start).toISOString(), '2027-02-10T08:00:00.000Z', '6 pm Brisbane is 8 am UTC');
+});
+
+test('calendar links: added on the web page, fetched by the server, shared view-only', async () => {
+  const bad = await web('POST', '/api/v1/web/links', { name: 'Nope', url: fakeBase + '/missing.ics' });
+  assert.ok(bad.status >= 400);
+  const r = await web('POST', '/api/v1/web/links', { name: 'School terms (Qld)', url: fakeBase.replace('http', 'http') + '/school.ics', refresh: 'weekly' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.count, 2);
+  const got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  const ev = got.filter((c) => c.c === 'events');
+  assert.equal(ev.length, 2);
+  assert.ok(ev.every((e) => e.share === 'household:view' && e.data.readOnly));
+  const edit = await me.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: ev[0].id, base: ev[0].rev, data: { title: 'x' } }] });
+  assert.equal(edit.json.results[0].ok, true, 'the owner (who added it) can still edit; others are view-only');
+});
+
+test('note history: old versions are kept and can be read back', async () => {
+  const a = await me.call('POST', '/api/v1/sync', { changes: [{ c: 'notes', id: 'n1', data: { path: 'Shopping.md', text: 'one' } }] });
+  await me.call('POST', '/api/v1/sync', { changes: [{ c: 'notes', id: 'n1', base: a.json.results[0].rev, data: { path: 'Shopping.md', text: 'two' } }] });
+  const h = await me.call('GET', '/api/v1/history/notes/n1');
+  assert.equal(h.json.versions.length, 1);
+  assert.equal(h.json.versions[0].data.text, 'one');
+});
+
+test('backups: one a day after 3 am, kept as long as chosen, restorable', async () => {
+  const d = app.backups.tick();
+  assert.equal(d, '2026-12-01');
+  assert.equal(app.backups.tick(), null, 'only once a day');
+  assert.ok(existsSync(join(dir, 'backups', '2026-12-01', 'plenty.db')));
+  assert.equal((await web('PUT', '/api/v1/web/backups', { keepMonths: 5 })).status, 400);
+  assert.equal((await web('PUT', '/api/v1/web/backups', { keepMonths: 1 })).status, 200);
+  clock += 40 * 86400_000;
+  app.backups.tick();
+  assert.equal((await web('GET', '/api/v1/web/backups')).status, 401, 'a sign-in lasts 30 days');
+  const r = await fetch(base + '/api/v1/web/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: 'bin night kettle reef' }) });
+  cookie = r.headers.get('set-cookie').split(';')[0];
+  const list = (await web('GET', '/api/v1/web/backups')).json.server.map((b) => b.date);
+  assert.deepEqual(list, [new Date(clock).toISOString().slice(0, 10)], 'the 40-day-old one is gone with 1 month kept');
+});
+
+test('phone backups: a phone keeps its own backup files on the server', async () => {
+  const bytes = randomBytes(2000);
+  const up = await me.call('PUT', '/api/v1/backups?app=todo&name=plenty-to-do-backup.zip', null, { raw: bytes });
+  assert.equal(up.status, 200);
+  const list = (await me.call('GET', '/api/v1/backups')).json.backups;
+  assert.equal(list.length, 1);
+  const down = await me.call('GET', `/api/v1/backups/${up.json.id}`);
+  assert.deepEqual(down.buf, bytes);
+});
+
+test('maps: a region streams up (checksum checked) and back down', async () => {
+  const bytes = randomBytes(300_000);
+  const sha = createHash('sha256').update(bytes).digest('base64url');
+  const bad = await me.call('PUT', '/api/v1/maps/Australia_Queensland.mwm', null, { raw: bytes, sha: createHash('sha256').update('x').digest('base64url') });
+  assert.equal(bad.status, 400);
+  const up = await me.call('PUT', '/api/v1/maps/Australia_Queensland.mwm?version=261201', null, { raw: bytes, sha });
+  assert.equal(up.status, 200, JSON.stringify(up.json));
+  const list = (await me.call('GET', '/api/v1/maps')).json.regions;
+  assert.equal(list[0].name, 'Australia_Queensland.mwm');
+  assert.equal(list[0].version, '261201');
+  const down = await me.call('GET', '/api/v1/maps/Australia_Queensland.mwm');
+  assert.deepEqual(down.buf, bytes);
+  assert.equal((await me.call('GET', '/api/v1/maps/..%2F..%2Fkeys.json')).status, 400, 'no paths outside the maps folder');
+  assert.equal(readdirSync(join(dir, 'tmp')).filter((f) => f.startsWith('map-')).length, 0, 'no half files left behind');
+});

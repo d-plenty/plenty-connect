@@ -9,6 +9,7 @@ import { COLLECTIONS, isCollection, parseShare, b64u } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
 import { toDownload } from './download.mjs';
+import { KEEP_CHOICES } from './backup.mjs';
 
 export const VERSION = '0.1.0';
 const INVITE_TTL = 15 * 60 * 1000;
@@ -23,7 +24,7 @@ const cleanName = (n, what = 'name') => {
   return s;
 };
 
-export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   const fails = new Map(); // ip -> { n, until }
 
@@ -168,6 +169,11 @@ export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
       rev: S.rev(),
       collections: Object.keys(COLLECTIONS),
       backups: h.backups,
+      homeAssistant: (() => {
+        const st = ha?.status();
+        return st?.connected ? { connected: true, lists: st.lists.filter((l) => l.on).map((l) => ({ entity: l.entity, name: l.name })) } : { connected: false };
+      })(),
+      maps: { preferServer: maps?.info().preferServer ?? false },
     };
   });
 
@@ -314,6 +320,84 @@ export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
     return { ok: true, signedOut: true };
   });
 
+  // ---- phones: note history, their own backup files, maps, calendar links ----
+  on('GET', '/api/v1/history/([a-z]+)/([A-Za-z0-9_.:-]{1,128})', 'phone', ({ dev, m }) => {
+    const cur = S.getRecord(m[1], m[2]);
+    if (!cur || !S.canSee(dev.person, cur.owner, cur.share)) throw new HttpError(404, 'not-found', "That isn't on the server.");
+    return { versions: S.versions(m[1], m[2]) };
+  });
+  on('PUT', '/api/v1/backups', 'phone-raw', ({ dev, raw, query }) => {
+    const app = String(query.get('app') ?? '');
+    if (!/^[a-z]{2,20}$/.test(app)) throw new HttpError(400, 'app', 'Say which app the backup is from.');
+    if (!raw.length) throw new HttpError(400, 'empty', 'That backup is empty.');
+    const id = S.putPhoneBackup(dev.id, app, raw, String(query.get('name') ?? '').slice(0, 120) || null, 10);
+    return { id };
+  });
+  on('GET', '/api/v1/backups', 'phone', ({ dev }) => ({ backups: S.phoneBackups(dev.id) }));
+  on('GET', '/api/v1/backups/(bak_[A-Za-z0-9_-]{12})', 'phone', ({ dev, m }) => {
+    const b = S.getPhoneBackup(m[1]);
+    if (!b || b.device !== dev.id) throw new HttpError(404, 'not-found', "That backup isn't on the server.");
+    return { $file: b.bytes, type: 'application/octet-stream', name: b.name || `${b.app}-backup` };
+  });
+  on('GET', '/api/v1/maps', 'phone', () => ({ regions: maps.list(), preferServer: maps.info().preferServer }));
+  on('GET', '/api/v1/maps/([^/]+)', 'phone-out', ({ m, res }) => maps.send(res, decodeURIComponent(m[1])).then(() => ({ $handled: true })));
+  on('PUT', '/api/v1/maps/([^/]+)', 'phone-stream', ({ m, req, dev, query, sha }) => maps.receive(req, decodeURIComponent(m[1]), sha, { version: query.get('version'), by: dev.id }));
+  on('POST', '/api/v1/links/refresh', 'phone', async ({ dev, body }) => {
+    const row = S.getRecord('calendars', String(body.calendar ?? ''));
+    if (!row || !S.canSee(dev.person, row.owner, row.share)) throw new HttpError(404, 'not-found', "That calendar isn't on the server.");
+    return links.refresh(row.id);
+  });
+
+  // ---- web: backups ----
+  on('GET', '/api/v1/web/backups', 'web', () => {
+    const names = Object.fromEntries(S.devices({ all: true }).map((d) => [d.id, d.name]));
+    return { server: backups.list(), keepMonths: S.house().backups?.keepMonths ?? 3, last: S.house().backups?.last ?? null, choices: KEEP_CHOICES, phones: S.phoneBackups().map((b) => ({ ...b, phone: names[b.device] ?? 'A removed phone' })) };
+  });
+  on('POST', '/api/v1/web/backups', 'web', () => ({ date: backups.backUp() }));
+  on('PUT', '/api/v1/web/backups', 'web', ({ body }) => {
+    const months = Number(body.keepMonths);
+    if (!KEEP_CHOICES.includes(months)) throw new HttpError(400, 'keepMonths', 'Pick 1, 3, 6 or 12 months, or until deleted.');
+    const h = S.house();
+    h.backups = { ...h.backups, keepMonths: months };
+    S.setHouse(h);
+    backups.prune();
+    return { ok: true };
+  });
+
+  // ---- web: Home Assistant ----
+  on('GET', '/api/v1/web/ha', 'web', () => ha.status());
+  on('PUT', '/api/v1/web/ha', 'web', ({ body }) => ha.connect({ url: body.url, token: body.token, auto: body.auto ?? true }));
+  on('PATCH', '/api/v1/web/ha', 'web', ({ body }) => ha.setLists({ lists: body.lists, auto: body.auto }));
+  on('POST', '/api/v1/web/ha/sync', 'web', async () => ({ result: await ha.cycle(), status: ha.status() }));
+  on('DELETE', '/api/v1/web/ha', 'web', () => {
+    ha.disconnect();
+    return { ok: true };
+  });
+
+  // ---- web: calendar links the server subscribes to (shared with the household) ----
+  on('POST', '/api/v1/web/links', 'web', async ({ body }) => {
+    const name = cleanName(body.name, 'calendar name');
+    await links.fetchIcs(body.url); // check it works before saving
+    const id = `cal_${b64u(randomBytes(9))}`;
+    const owner = S.people().find((p) => p.admin)?.id ?? S.people()[0]?.id;
+    const color = typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color : '#F2B53A';
+    const refresh = ['hourly', 'daily', 'weekly'].includes(body.refresh) ? body.refresh : 'daily';
+    S.putRecord({ coll: 'calendars', id, owner, share: 'household:view', deleted: false, data: { name, color, kind: 'link', url: String(body.url).trim(), refresh }, by: 'web' });
+    return { id, ...(await links.refresh(id)) };
+  });
+  on('GET', '/api/v1/web/links', 'web', () => ({ status: links.status() }));
+
+  // ---- web: maps ----
+  on('GET', '/api/v1/web/maps', 'web', () => ({ regions: maps.list(), preferServer: maps.info().preferServer }));
+  on('PUT', '/api/v1/web/maps', 'web', ({ body }) => {
+    maps.setPrefer(body.preferServer);
+    return { ok: true };
+  });
+  on('DELETE', '/api/v1/web/maps/([^/]+)', 'web', ({ m }) => {
+    maps.remove(decodeURIComponent(m[1]));
+    return { ok: true };
+  });
+
   /** A short list of one kind of data for the web page (names and who has them, never the contents). */
   on('GET', '/api/v1/web/list/([a-z]+)', 'web', ({ m }) => {
     const coll = m[1];
@@ -358,9 +442,10 @@ export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
     }
     const m = route.re.exec(url.pathname);
     const ip = req.socket?.remoteAddress ?? '';
-    const raw = await readBody(route.kind === 'phone-raw' ? 50 * 1024 * 1024 : 8 * 1024 * 1024);
+    const streaming = route.kind === 'phone-stream';
+    const raw = streaming ? Buffer.alloc(0) : await readBody(route.kind === 'phone-raw' ? 50 * 1024 * 1024 : 8 * 1024 * 1024);
     let body = {};
-    if (route.kind !== 'phone-raw' && raw.length) {
+    if (route.kind !== 'phone-raw' && !streaming && raw.length) {
       try {
         body = JSON.parse(raw.toString('utf8'));
       } catch {
@@ -368,9 +453,13 @@ export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
       }
     }
     const ctx = { req, res, m, body, raw, query: url.searchParams, ip };
-    if (route.kind === 'phone' || route.kind === 'phone-raw') {
+    if (route.kind.startsWith('phone')) {
       if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
-      ctx.dev = phoneAuth(req, url.pathname + url.search, raw);
+      if (streaming) {
+        ctx.sha = String(req.headers['x-content-sha256'] ?? '');
+        if (!/^[A-Za-z0-9_-]{43}$/.test(ctx.sha)) throw new HttpError(400, 'checksum', 'Send the file\'s sha256 in X-Content-SHA256.');
+      }
+      ctx.dev = phoneAuth(req, url.pathname + url.search, raw, streaming ? ctx.sha : undefined);
       S.touchDevice(ctx.dev.id, { ip });
     } else if (route.kind === 'web') {
       if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');

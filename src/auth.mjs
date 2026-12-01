@@ -34,8 +34,8 @@ export function parseAuthorization(h) {
   return f;
 }
 
-export function signingString(method, path, t, n, body) {
-  return `plenty-connect-v1\n${method.toUpperCase()}\n${path}\n${t}\n${n}\n${b64u(sha256(body ?? Buffer.alloc(0)))}`;
+export function signingString(method, path, t, n, body, bodyHash) {
+  return `plenty-connect-v1\n${method.toUpperCase()}\n${path}\n${t}\n${n}\n${bodyHash ?? b64u(sha256(body ?? Buffer.alloc(0)))}`;
 }
 
 /** Checks a phone's signed request. Returns the device row, or throws HttpError(401). */
@@ -45,7 +45,8 @@ export function makePhoneAuth(S, { now = () => Date.now() } = {}) {
     const t = now();
     for (const [k, v] of seen) if (v < t) seen.delete(k);
   };
-  return function check(req, path, body) {
+  /** `bodyHash`: for big uploads streamed to disk, the phone signs the X-Content-SHA256 header instead (checked after). */
+  return function check(req, path, body, bodyHash) {
     const f = parseAuthorization(req.headers.authorization);
     if (!f) throw new HttpError(401, 'auth', 'This needs a phone that has joined the server.');
     if (!DEVICE.test(f.d || '') || !/^\d{10,16}$/.test(f.t || '') || !/^[A-Za-z0-9_-]{16,48}$/.test(f.n || '') || !f.s) {
@@ -58,7 +59,7 @@ export function makePhoneAuth(S, { now = () => Date.now() } = {}) {
     let ok = false;
     try {
       const key = createPublicKey({ key: Buffer.from(d.pub, 'base64url'), format: 'der', type: 'spki' });
-      ok = verify('sha256', Buffer.from(signingString(req.method, path, f.t, f.n, body)), key, Buffer.from(f.s, 'base64url'));
+      ok = verify('sha256', Buffer.from(signingString(req.method, path, f.t, f.n, body, bodyHash)), key, Buffer.from(f.s, 'base64url'));
     } catch {
       ok = false;
     }
