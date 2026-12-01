@@ -411,7 +411,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   // ---- web: Home Assistant ----
   on('GET', '/api/v1/web/ha', 'web', () => ha.status());
   on('PUT', '/api/v1/web/ha', 'web', ({ body }) => ha.connect({ url: body.url, token: body.token, auto: body.auto ?? true }));
-  on('PATCH', '/api/v1/web/ha', 'web', ({ body }) => ha.setLists({ lists: body.lists, auto: body.auto }));
+  on('PATCH', '/api/v1/web/ha', 'web', ({ body }) => ha.setLists({ lists: body.lists, auto: body.auto, calendars: body.calendars, calendarSync: body.calendarSync }));
   on('POST', '/api/v1/web/ha/sync', 'web', async () => ({ result: await ha.cycle(), status: ha.status() }));
   on('DELETE', '/api/v1/web/ha', 'web', () => {
     ha.disconnect();

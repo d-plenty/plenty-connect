@@ -15,7 +15,10 @@ let dir, app, base, cookie, fake, fakeBase;
 let clock = Date.UTC(2026, 11, 1, 5, 0, 0); // 3 pm in Brisbane, so a backup is due
 
 // ---- pretend Home Assistant + calendar website ----
-const ha = { token: 'secret-token', lists: { 'todo.house': { name: 'House', items: [{ uid: 'u1', summary: 'Put the bins out', status: 'needs_action' }] }, 'todo.jess': { name: 'Jess', items: [] } }, next: 2 };
+const ha = { calendars: { 'calendar.family': { name: 'Family', events: [
+  { uid: 'e1', summary: 'Dentist', start: { dateTime: '2026-12-10T09:00:00+10:00' }, end: { dateTime: '2026-12-10T10:00:00+10:00' }, location: 'Town' },
+  { uid: 'e2', summary: 'Holiday', start: { date: '2026-12-24' }, end: { date: '2026-12-27' } },
+] } }, token: 'secret-token', lists: { 'todo.house': { name: 'House', items: [{ uid: 'u1', summary: 'Put the bins out', status: 'needs_action' }] }, 'todo.jess': { name: 'Jess', items: [] } }, next: 2 };
 const ICS = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:term1', 'SUMMARY:Term 1 starts', 'DTSTART;VALUE=DATE:20270127', 'DTEND;VALUE=DATE:20270128', 'END:VEVENT',
   'BEGIN:VEVENT', 'UID:mtg', 'SUMMARY:Parent\\, teacher night', 'DTSTART;TZID=Australia/Brisbane:20270210T180000', 'DTEND;TZID=Australia/Brisbane:20270210T193000',
   'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT30M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
@@ -34,6 +37,8 @@ function fakeServer() {
       }
       if (req.headers.authorization !== `Bearer ${ha.token}`) return json({ message: 'no' }, 401);
       const b = body ? JSON.parse(body) : {};
+      if (req.url === '/api/calendars') return json(Object.entries(ha.calendars).map(([e, c]) => ({ entity_id: e, name: c.name })));
+      if (req.url.startsWith('/api/calendars/')) return json(ha.calendars[decodeURIComponent(req.url.slice(15).split('?')[0])]?.events ?? []);
       if (req.url === '/api/states') return json(Object.entries(ha.lists).map(([e, l]) => ({ entity_id: e, attributes: { friendly_name: l.name } })).concat([{ entity_id: 'light.kitchen', attributes: {} }]));
       const l = ha.lists[b.entity_id];
       if (req.url.startsWith('/api/services/todo/get_items')) return json({ changed_states: [], service_response: { [b.entity_id]: { items: l.items } } });
@@ -114,6 +119,41 @@ test('Home Assistant: connects, finds only to-do lists, and keeps the token seal
   assert.equal(hello.json.homeAssistant.connected, true);
 });
 
+test('Home Assistant: calendars, when turned on, come to phones view-only and follow changes', async () => {
+  await app.ha.cycle();
+  let got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  assert.ok(!got.some((c) => c.owner === 'ha'), 'off by default');
+  await web('PATCH', '/api/v1/web/ha', { calendarSync: true });
+  await app.ha.cycle();
+  got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  const cal = got.find((c) => c.c === 'calendars' && c.owner === 'ha');
+  assert.equal(cal.data.name, 'Family');
+  assert.equal(cal.data.kind, 'ha');
+  assert.equal(cal.share, 'household:view');
+  const events = got.filter((c) => c.c === 'events' && c.owner === 'ha' && !c.deleted);
+  assert.equal(events.length, 2);
+  // the phone finds the calendar as "<before the dot>.<data.calendar>"
+  for (const e of events) assert.equal(e.id.split('.')[0] + '.' + e.data.calendar, cal.id);
+  const dentist = events.find((e) => e.data.title === 'Dentist');
+  assert.equal(dentist.data.start, Date.parse('2026-12-10T09:00:00+10:00'));
+  assert.equal(dentist.data.readOnly, true);
+  const hol = events.find((e) => e.data.title === 'Holiday');
+  assert.equal(hol.data.allDay, true);
+  assert.equal(hol.data.end - hol.data.start, 2 * 86_400_000, 'last day kept, not the day after');
+  // view-only: a phone can't change it
+  const r = await me.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: dentist.id, base: dentist.rev, data: { ...dentist.data, title: 'Mine now' } }] });
+  assert.ok(JSON.stringify(r.json).match(/conflict|refused|view|denied|rejected/i) || r.status >= 400, 'refused');
+  // gone in Home Assistant -> gone on phones
+  ha.calendars['calendar.family'].events = ha.calendars['calendar.family'].events.filter((e) => e.uid !== 'e1');
+  await app.ha.cycle();
+  got = (await me.call('GET', '/api/v1/sync?c=events&since=0')).json.changes;
+  assert.ok(got.find((c) => c.id === dentist.id).deleted);
+  // turned off -> the calendar goes from phones
+  await web('PATCH', '/api/v1/web/ha', { calendarSync: false });
+  got = (await me.call('GET', '/api/v1/sync?c=calendars&since=0')).json.changes;
+  assert.ok(got.find((c) => c.id === cal.id).deleted);
+});
+
 test('Home Assistant: its items come to phones, phone changes go back, both ways', async () => {
   await app.ha.cycle();
   let got = (await me.call('GET', '/api/v1/sync?c=todo&since=0')).json.changes;
@@ -171,7 +211,7 @@ test('calendar links: added on the web page, fetched by the server, shared view-
   assert.equal(r.status, 200, JSON.stringify(r.json));
   assert.equal(r.json.count, 2);
   const got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
-  const ev = got.filter((c) => c.c === 'events');
+  const ev = got.filter((c) => c.c === 'events' && c.owner !== 'ha');
   assert.equal(ev.length, 2);
   assert.ok(ev.every((e) => e.share === 'household:view' && e.data.readOnly));
   const edit = await me.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: ev[0].id, base: ev[0].rev, data: { title: 'x' } }] });
