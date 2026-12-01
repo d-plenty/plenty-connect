@@ -371,9 +371,6 @@ async function listTab(title, colls, { sub, emptyText, groupWord }) {
   return parts;
 }
 
-function comingTab(title, text) {
-  return [card(title, h('div', { class: 'card-body' }, message('note', text)))];
-}
 
 function downloadTab() {
   const o = state.overview;
@@ -463,6 +460,141 @@ function settingsTab() {
   ];
 }
 
+
+// ------------------------------------------------------------------ Home Assistant
+const switchBtn = (labelId, on, onclick) => h('button', { class: 'btn btn-small', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': labelId, onclick }, on ? 'On' : 'Off');
+async function haTab() {
+  const st = await api('GET', '/api/v1/web/ha');
+  if (!st.connected) {
+    const err = h('div');
+    const f = h('form', { class: 'card-body', novalidate: true },
+      h('div', { class: 'form' },
+        field('Home Assistant address', 'url', { value: 'http://homeassistant.local:8123', hint: 'The address you open Home Assistant with.' }),
+        field('Long-lived access token', 'token', { type: 'password', hint: 'In Home Assistant: your profile → Security → Long-lived access tokens → Create token.' })),
+      h('label', { class: 'setting' }, h('input', { type: 'checkbox', name: 'auto', checked: true }), ' Add new Home Assistant to-do lists by themselves'),
+      err, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Connect')));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      err.replaceChildren(message('note', 'Checking Home Assistant…'));
+      try {
+        await api('PUT', '/api/v1/web/ha', { url: f.url.value, token: f.token.value, auto: f.auto.checked });
+        route();
+      } catch (ex) {
+        err.replaceChildren(message('error', ex.message));
+      }
+    });
+    return [card('Home Assistant', f, { sub: 'The server talks to Home Assistant for the whole household, so phones don\'t each need a token, and lists keep syncing when you\'re away from home.' })];
+  }
+  const lists = st.lists.map((l) => h('div', { class: 'setting' },
+    h('div', { class: 'grow' }, h('span', { class: 'name', id: `ha-${l.entity}` }, l.name), h('span', { class: 'muted' }, l.entity)),
+    switchBtn(`ha-${l.entity}`, l.on, async () => {
+      await api('PATCH', '/api/v1/web/ha', { lists: { [l.entity]: !l.on } });
+      route();
+    })));
+  const out = h('div');
+  return [
+    card('Home Assistant', h('div', { class: 'card-body' },
+      st.error ? message('error', st.error) : message('good', `Connected to ${st.url} · last synced ${ago(st.lastOk)}`),
+      out,
+      h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-primary', onclick: async () => {
+          out.replaceChildren(message('note', 'Syncing…'));
+          try {
+            const r = await api('POST', '/api/v1/web/ha/sync');
+            out.replaceChildren(r.result?.error ? message('error', r.result.error) : message('good', `Done: ${r.result?.sent ?? 0} sent to Home Assistant, ${r.result?.read ?? 0} read back.`));
+          } catch (e) {
+            out.replaceChildren(message('error', e.message));
+          }
+        } }, 'Sync now'),
+        h('button', { class: 'btn btn-danger', onclick: async () => {
+          if (!confirm('Disconnect Home Assistant? To-dos already on phones stay there.')) return;
+          await api('DELETE', '/api/v1/web/ha');
+          route();
+        } }, 'Disconnect'))), { sub: 'Syncs every minute. Due dates sync; reminders and repeats stay on each phone.' }),
+    card('To-do lists', h('div', {},
+      h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'ha-auto' }, 'Add new lists by themselves'), h('span', { class: 'muted' }, 'New Home Assistant to-do lists appear in Plenty To Do')),
+        switchBtn('ha-auto', st.auto, async () => {
+          await api('PATCH', '/api/v1/web/ha', { auto: !st.auto });
+          route();
+        })),
+      lists.length ? lists : h('p', { class: 'empty' }, 'Home Assistant has no to-do lists.')), { sub: 'Lists that are on are shared with the whole household in Plenty To Do.' }),
+  ];
+}
+
+// ------------------------------------------------------------------ backups
+async function backupsTab() {
+  const b = await api('GET', '/api/v1/web/backups');
+  const keep = h('select', { id: 'keep', 'aria-label': 'Keep server backups for' }, b.choices.map((m) => h('option', { value: m, selected: m === b.keepMonths ? true : null }, m ? `${m} month${m > 1 ? 's' : ''}` : 'Until deleted')));
+  keep.addEventListener('change', () => act(() => api('PUT', '/api/v1/web/backups', { keepMonths: Number(keep.value) })));
+  const out = h('div');
+  return [
+    card('Server backups', h('div', {},
+      h('div', { class: 'card-body' },
+        message('note', 'Backups don\'t include data/keys.json, the key that unlocks them. Keep a copy of keys.json somewhere safe, away from the server.'),
+        h('div', { class: 'form' }, h('label', { class: 'field', for: 'keep' }, 'Keep server backups for', keep)),
+        out,
+        h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', onclick: async () => {
+          out.replaceChildren(message('note', 'Backing up…'));
+          try {
+            await api('POST', '/api/v1/web/backups');
+            route();
+          } catch (e) {
+            out.replaceChildren(message('error', e.message));
+          }
+        } }, 'Back up now'))),
+      b.server.length ? b.server.map((x) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, new Date(`${x.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })), h('span', { class: 'muted' }, size(x.size))))) : h('p', { class: 'empty' }, 'No backups yet. The first one runs tonight after 3 am, or tap Back up now.')),
+      { sub: `A copy of everything every night after 3 am. Last backup: ${ago(b.last)}. To restore one, stop the server and run: node scripts/restore.mjs <date>` }),
+    card('Phone backups', b.phones.length ? b.phones.map((x) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, x.phone), h('span', { class: 'muted' }, `${APP_NAMES[x.app] ?? x.app} · ${size(x.size)}`)), h('span', { class: 'muted' }, ago(x.made)))) : h('p', { class: 'empty' }, 'No phone backups yet.'),
+      { sub: 'Backup files phones keep here (the last 10 for each app on each phone).' }),
+  ];
+}
+
+// ------------------------------------------------------------------ maps
+async function mapsTab() {
+  const parts = await listTab('Maps', [['places', 'Saved places'], ['tracks', 'Tracks']], { sub: 'Places and tracks people have synced or shared.', emptyText: 'Nothing yet. This fills in once Plenty Maps syncs.', groupWord: 'List' });
+  const m = await api('GET', '/api/v1/web/maps');
+  const rows = m.regions.map((r) => h('div', { class: 'item' },
+    h('div', { class: 'grow' }, h('span', { class: 'name' }, r.name.replace(/\.mwm$/, '').replace(/_/g, ' ')), h('span', { class: 'muted' }, `${size(r.size)}${r.version ? ` · map data ${r.version}` : ''}`)),
+    h('span', { class: 'muted' }, `added ${ago(r.added)}`),
+    h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+      if (!confirm(`Remove ${r.name} from the server? Phones that already have it keep it.`)) return;
+      await act(() => api('DELETE', `/api/v1/web/maps/${encodeURIComponent(r.name)}`));
+    } }, 'Remove', h('span', { class: 'sr' }, ` ${r.name}`))));
+  parts.push(card('Maps stored on this server', h('div', {},
+    h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'maps-prefer' }, 'Phones get maps from this server first'), h('span', { class: 'muted' }, 'Saves mobile data and works when CoMaps\' servers are busy')),
+      switchBtn('maps-prefer', m.preferServer, async () => {
+        await api('PUT', '/api/v1/web/maps', { preferServer: !m.preferServer });
+        route();
+      })),
+    rows.length ? rows : h('p', { class: 'empty' }, 'No maps here yet. When a phone downloads a map, it can save a copy here for the others.'))));
+  return parts;
+}
+
+// ------------------------------------------------------------------ calendars (with links the server subscribes to)
+async function calendarsTab() {
+  const parts = await listTab('Calendars', [['calendars', 'Calendars on this server']], { sub: 'Shared calendars and subscribed links. Phones can subscribe to any calendar shared with them.', emptyText: 'No calendars yet. They show up once Plenty Calendar syncs, or add a link below.', groupWord: 'Group' });
+  const err = h('div');
+  const f = h('form', { class: 'card-body', novalidate: true },
+    h('div', { class: 'form' },
+      field('Calendar link', 'url', { type: 'url', hint: 'An .ics or webcal:// link, like school terms, sports fixtures or bin days.' }),
+      field('Name', 'calname', { hint: 'What everyone sees, like "School terms (Qld)".' }),
+      h('label', { class: 'field', for: 'refresh' }, 'Check for changes', h('select', { id: 'refresh', name: 'refresh' }, h('option', { value: 'hourly' }, 'Every hour'), h('option', { value: 'daily', selected: true }, 'Every day'), h('option', { value: 'weekly' }, 'Every week')))),
+    err, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Add for the household')));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.replaceChildren(message('note', 'Checking the link…'));
+    try {
+      const r = await api('POST', '/api/v1/web/links', { url: f.url.value, name: f.calname.value, refresh: f.refresh.value });
+      err.replaceChildren(message('good', `Added: ${r.count} events. Everyone can subscribe to it in Plenty Calendar.`));
+      setTimeout(route, 1200);
+    } catch (ex) {
+      err.replaceChildren(message('error', ex.message));
+    }
+  });
+  parts.push(card('Add a calendar link', f, { sub: 'The server fetches it, so every phone gets it without each phone fetching the link. Shared view-only.' }));
+  return parts;
+}
+
 // ------------------------------------------------------------------ routing
 async function act(fn) {
   try {
@@ -481,11 +613,11 @@ async function route() {
   let content;
   switch (tab) {
     case 'phones': content = phonesTab(); break;
-    case 'calendars': content = await listTab('Calendars', [['calendars', 'Calendars on this server']], { sub: 'Shared calendars and subscribed links. Phones can subscribe to any calendar shared with them.', emptyText: 'No calendars yet. They show up once Plenty Calendar syncs.', groupWord: 'Group' }); break;
+    case 'calendars': content = await calendarsTab(); break;
     case 'notes': content = await listTab('Notes', [['notes', 'Notes on this server']], { sub: 'Stored as plain .md files, the same as on the phones. Locked notes stay locked here.', emptyText: 'No notes yet. They show up once Plenty Notes syncs.', groupWord: 'Folder' }); break;
-    case 'maps': content = await listTab('Maps', [['places', 'Saved places'], ['tracks', 'Tracks']], { sub: 'Places and tracks people have synced or shared.', emptyText: 'Nothing yet. This fills in once Plenty Maps syncs.', groupWord: 'List' }); break;
-    case 'home-assistant': content = comingTab('Home Assistant', 'Home Assistant is being added in this version: the server will talk to Home Assistant for the whole household, so phones don\'t each need a token.'); break;
-    case 'backups': content = comingTab('Backups', 'Server backups are being added in this version: a copy every night, kept for as long as you choose.'); break;
+    case 'maps': content = await mapsTab(); break;
+    case 'home-assistant': content = await haTab(); break;
+    case 'backups': content = await backupsTab(); break;
     case 'download': content = downloadTab(); break;
     case 'settings': content = settingsTab(); break;
     default: content = overviewTab();

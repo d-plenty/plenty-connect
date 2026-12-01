@@ -58,6 +58,16 @@ Refused (401): clock more than 10 minutes out (`clock`), nonce reused (`replay`)
 | `PUT /api/v1/files` (raw bytes, `Content-Type`) | Store a picture or attachment, `{ hash }` (sha256, base64url) |
 | `GET /api/v1/files/<hash>` | Get it back |
 | `POST /api/v1/leave` | This phone leaves the server |
+| `GET /api/v1/history/notes/<id>` | Old versions of a note (kept 30 days), newest first |
+| `PUT /api/v1/backups?app=&name=` (raw bytes) | Keep one of this phone's backup files on the server (last 10 per app) |
+| `GET /api/v1/backups`, `GET /api/v1/backups/<id>` | This phone's backup files, and one of them |
+| `GET /api/v1/maps` | Map regions on the server, and whether phones should get maps here first |
+| `GET /api/v1/maps/<name>.mwm` | Download a region |
+| `PUT /api/v1/maps/<name>.mwm?version=` | Upload a region, streamed. Sign the `X-Content-SHA256` header (the file's sha256, base64url) in place of the body hash |
+| `POST /api/v1/links/refresh` `{ calendar }` | Fetch a calendar link again now |
+
+`hello` also says whether Home Assistant is connected (and which to-do lists), so Plenty To Do can show the
+Home Assistant badge and leave Home Assistant to the server.
 
 ### A change
 
@@ -86,6 +96,14 @@ Refused (401): clock more than 10 minutes out (`clock`), nonce reused (`replay`)
 | `places` | `{ list, name, lat, lon, note, color }` |
 | `tracks` | `{ name, file: <hash of .gpx>, length, start }` |
 | `settings` | `{ app, values: {...} }` |
+
+## Done by the server
+
+- **Home Assistant**: every minute. To-dos on Home Assistant lists (`haList` is the list's entity, `ha` the item's uid)
+  are sent to Home Assistant first, then Home Assistant is read back. Records it writes have `by: "ha"`.
+- **Calendar links**: a `calendars` record with `kind: "link"` and `url` is fetched on its `refresh`
+  (`hourly`, `daily`, `weekly`); its events are written as `events` with `readOnly: true`, shared view-only.
+- **Backups**: every night after 3 am, kept 1/3/6/12 months or until deleted.
 
 ## Errors
 

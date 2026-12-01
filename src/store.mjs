@@ -7,7 +7,7 @@
 // keys.json. Keep keys.json out of shared folders, or give the key in PLENTY_DATA_KEY_FILE instead.
 
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
 import { atomicWriteSync } from './files.mjs';
@@ -44,6 +44,8 @@ export function parseShare(share) {
   if (s.startsWith('people:')) return { kind: 'people', view, people: s.slice(7).split(',').filter(Boolean) };
   return { kind: 'private', view: false, people: [] };
 }
+/** Collections whose old versions are kept (Notes: roll a note back to how it was). */
+export const HISTORY = new Set(['notes']);
 export const isCollection = (c) => Object.prototype.hasOwnProperty.call(COLLECTIONS, c);
 
 /** keys.json: made on the first start, written atomically, 0600. */
@@ -118,6 +120,8 @@ CREATE INDEX IF NOT EXISTS records_rev ON records (rev);
 CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, type TEXT, owner TEXT NOT NULL, added INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, made INTEGER NOT NULL, expires INTEGER NOT NULL, label TEXT);
 CREATE TABLE IF NOT EXISTS log (ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT);
+CREATE TABLE IF NOT EXISTS versions (coll TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, saved INTEGER NOT NULL, by TEXT, data BLOB NOT NULL, PRIMARY KEY (coll, id, rev));
+CREATE TABLE IF NOT EXISTS phone_backups (id TEXT PRIMARY KEY, device TEXT NOT NULL, app TEXT NOT NULL, made INTEGER NOT NULL, size INTEGER NOT NULL, name TEXT);
 `;
 
 export function openStore(dataDir, { env = process.env, now = () => Date.now() } = {}) {
@@ -170,6 +174,8 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
 
   const S = {
     db,
+    dataDir,
+    tmpDir,
     key,
     serverId: keys.data.serverId,
     loginSecret: Buffer.from(keys.data.loginSecret, 'base64url'),
@@ -258,6 +264,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     },
     /** Writes one record (the caller has checked it may). Returns the new rev. */
     putRecord({ coll, id, owner, share, deleted, data, by }) {
+      if (HISTORY.has(coll)) {
+        const prev = db.prepare('SELECT rev, by, data FROM records WHERE coll = ? AND id = ? AND deleted = 0').get(coll, id);
+        if (prev?.data) db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)').run(coll, id, prev.rev, now(), prev.by, prev.data);
+      }
       const rev = nextRev();
       const blob = deleted ? null : seal(key, Buffer.from(JSON.stringify(data)), `${coll}/${id}`);
       db.prepare(`INSERT INTO records (coll, id, owner, share, rev, deleted, updated, by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -274,7 +284,7 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       let last = since;
       for (const r of rows.slice(0, limit)) {
         last = r.rev;
-        if (!canSee(person, r.owner, r.share)) continue;
+        if (person !== '*' && !canSee(person, r.owner, r.share)) continue;
         out.push({ c: r.coll, id: r.id, rev: r.rev, owner: r.owner, share: r.share, deleted: !!r.deleted, updated: r.updated, data: r.deleted ? null : JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8')) });
       }
       return { changes: out, until: last, more };
@@ -285,6 +295,37 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
         .filter((r) => person === '*' || canSee(person, r.owner, r.share))
         .map((r) => ({ id: r.id, owner: r.owner, share: r.share, updated: r.updated, data: JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8')) }));
     },
+    /** Old versions of a record, newest first (sealed under the same name as the record). */
+    versions(coll, id) {
+      return db.prepare('SELECT rev, saved, by, data FROM versions WHERE coll = ? AND id = ? ORDER BY rev DESC').all(coll, id)
+        .map((v) => ({ rev: v.rev, saved: v.saved, by: v.by, data: JSON.parse(open(key, v.data, `${coll}/${id}`).toString('utf8')) }));
+    },
+    pruneVersions(olderThan) {
+      return db.prepare('DELETE FROM versions WHERE saved < ?').run(olderThan).changes;
+    },
+
+    // ---- a phone's own backup files (sealed on disk in DATA_DIR/phone-backups) ----
+    putPhoneBackup(device, app, bytes, name, keep = 10) {
+      const id = newId('bak', 9);
+      mkdirSync(join(dataDir, 'phone-backups'), { recursive: true });
+      atomicWriteSync(join(dataDir, 'phone-backups', id), seal(key, bytes, `phone-backup/${id}`), tmpDir);
+      db.prepare('INSERT INTO phone_backups (id, device, app, made, size, name) VALUES (?, ?, ?, ?, ?, ?)').run(id, device, app, now(), bytes.length, name ?? null);
+      const old = db.prepare('SELECT id FROM phone_backups WHERE device = ? AND app = ? ORDER BY made DESC LIMIT -1 OFFSET ?').all(device, app, keep);
+      for (const o of old) {
+        db.prepare('DELETE FROM phone_backups WHERE id = ?').run(o.id);
+        rmSync(join(dataDir, 'phone-backups', o.id), { force: true });
+      }
+      return id;
+    },
+    phoneBackups(device) {
+      return db.prepare(`SELECT id, device, app, made, size, name FROM phone_backups ${device ? 'WHERE device = ?' : ''} ORDER BY made DESC`).all(...(device ? [device] : []));
+    },
+    getPhoneBackup(id) {
+      const row = db.prepare('SELECT * FROM phone_backups WHERE id = ?').get(id);
+      if (!row) return null;
+      return { ...row, bytes: open(key, readFileSync(join(dataDir, 'phone-backups', id)), `phone-backup/${id}`) };
+    },
+
     counts() {
       return db.prepare('SELECT coll, owner, COUNT(*) AS n FROM records WHERE deleted = 0 GROUP BY coll, owner').all();
     },

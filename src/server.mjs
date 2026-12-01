@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { makeApi, VERSION } from './api.mjs';
 import { HttpError } from './auth.mjs';
+import { makeHA } from './ha.mjs';
+import { makeLinks } from './links.mjs';
+import { makeBackups } from './backup.mjs';
+import { makeMaps } from './maps.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = join(HERE, '..', 'public');
@@ -19,9 +23,30 @@ const SECURITY = {
   'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
-export function makeServer({ dataDir, env = process.env, now = () => Date.now(), log = (...a) => console.error(...a) } = {}) {
+export function makeServer({ dataDir, env = process.env, now = () => Date.now(), log = (...a) => console.error(...a), fetchFn = fetch, timers = true } = {}) {
   const S = openStore(dataDir, { env, now });
-  const handle = makeApi(S, { now, log });
+  const ha = makeHA(S, { now, log, fetchFn });
+  const links = makeLinks(S, { now, log, fetchFn });
+  const backups = makeBackups(S, { now, log });
+  const maps = makeMaps(S, { now });
+  const handle = makeApi(S, { now, log, ha, links, backups, maps });
+  // Every minute: Home Assistant, calendar links when due, and the nightly backup.
+  let busy = false;
+  const work = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await ha.cycle();
+      await links.tick();
+      backups.tick();
+    } catch (e) {
+      log('plenty-connect: background work failed', e);
+    } finally {
+      busy = false;
+    }
+  };
+  const timer = timers ? setInterval(work, 60_000) : null;
+  timer?.unref();
 
   const send = (res, status, obj, extra = {}) => {
     const body = Buffer.from(JSON.stringify(obj));
@@ -57,6 +82,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
     if (url.pathname.startsWith('/api/')) {
       try {
         const out = await handle(req, res, url, readBody);
+        if (out && out.$handled) return;
         if (out && out.$file) {
           const headers = { ...SECURITY, 'Content-Type': out.type, 'Content-Length': out.$file.length, 'Cache-Control': 'no-store' };
           if (out.name) headers['Content-Disposition'] = `attachment; filename="${out.name.replace(/[^A-Za-z0-9._-]/g, '_')}"`;
@@ -65,6 +91,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
         }
         return send(res, 200, out ?? { ok: true });
       } catch (e) {
+        if (res.headersSent) return res.destroy();
         if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message });
         log('plenty-connect: error', req.method, url.pathname, e);
         return send(res, 500, { error: 'server', message: 'Something went wrong on the server. Check its log.' });
@@ -81,7 +108,8 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
     res.end(req.method === 'HEAD' ? undefined : body);
   });
   server.requestTimeout = 120_000;
-  return { server, store: S };
+  server.on('close', () => timer && clearInterval(timer));
+  return { server, store: S, ha, links, backups, maps, work };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === normalize(process.argv[1])) {
