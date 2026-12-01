@@ -1,0 +1,331 @@
+// Everything Plenty Connect keeps: one SQLite file (DATA_DIR/plenty.db, Node's own node:sqlite) plus
+// DATA_DIR/keys.json (the server's id and its data key) and DATA_DIR/files/ (pictures, attachments).
+//
+// Encrypted at rest: every record's data and every file is sealed with AES-256-GCM under the data key.
+// This is not end-to-end encryption (the server can read the household's data, so its web page can show
+// it and let people download it); it keeps a copied disk or a copied backup from being readable without
+// keys.json. Keep keys.json out of shared folders, or give the key in PLENTY_DATA_KEY_FILE instead.
+
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'node:crypto';
+import { atomicWriteSync } from './files.mjs';
+
+export const b64u = (b) => Buffer.from(b).toString('base64url');
+export const sha256 = (b) => createHash('sha256').update(b).digest();
+export const newId = (prefix, bytes = 9) => `${prefix}_${b64u(randomBytes(bytes))}`;
+
+/** The apps that sync through Plenty Connect, and the collections each one uses. */
+export const COLLECTIONS = {
+  contacts: 'Contacts',
+  calls: 'Call history',
+  messages: 'Messages',
+  calendars: 'Calendars',
+  events: 'Calendar events',
+  notes: 'Notes',
+  todo: 'To-do lists',
+  places: 'Saved places and lists',
+  tracks: 'Tracks',
+  settings: 'Settings and colours',
+};
+/**
+ * How a record is shared: 'private' (only its owner), 'household' (everyone on the server) or
+ * 'people:<id>,<id>' (those people), each optionally ending ':view' (others can see it, not change it).
+ */
+export function parseShare(share) {
+  let s = String(share ?? 'private');
+  let view = false;
+  if (s.endsWith(':view')) {
+    view = true;
+    s = s.slice(0, -5);
+  }
+  if (s === 'household') return { kind: 'household', view, people: [] };
+  if (s.startsWith('people:')) return { kind: 'people', view, people: s.slice(7).split(',').filter(Boolean) };
+  return { kind: 'private', view: false, people: [] };
+}
+export const isCollection = (c) => Object.prototype.hasOwnProperty.call(COLLECTIONS, c);
+
+/** keys.json: made on the first start, written atomically, 0600. */
+function openKeys(dataDir, tmpDir, env) {
+  const file = join(dataDir, 'keys.json');
+  let data = {};
+  if (existsSync(file)) {
+    try {
+      data = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      throw new Error(`${file} is damaged. Restore it from a backup: without it the server can't read its data.`);
+    }
+  }
+  let changed = false;
+  if (!data.serverId) {
+    data.serverId = newId('srv', 12);
+    changed = true;
+  }
+  if (env.PLENTY_DATA_KEY_FILE) {
+    const k = readFileSync(env.PLENTY_DATA_KEY_FILE, 'utf8').trim();
+    const key = Buffer.from(k, 'base64url');
+    if (key.length !== 32) throw new Error('PLENTY_DATA_KEY_FILE must hold a 32-byte key in base64url.');
+    data.dataKeyFromFile = true;
+    data._key = key;
+  } else {
+    if (!data.dataKey) {
+      data.dataKey = b64u(randomBytes(32));
+      changed = true;
+    }
+    data._key = Buffer.from(data.dataKey, 'base64url');
+  }
+  if (!data.loginSecret) {
+    data.loginSecret = b64u(randomBytes(32));
+    changed = true;
+  }
+  const save = () => {
+    const { _key, ...out } = data;
+    atomicWriteSync(file, JSON.stringify(out), tmpDir);
+  };
+  if (changed) save();
+  return { data, save };
+}
+
+/** AES-256-GCM: iv (12) | tag (16) | ciphertext. `aad` ties a sealed blob to where it belongs. */
+export function seal(key, plain, aad) {
+  const iv = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', key, iv);
+  if (aad) c.setAAD(Buffer.from(aad));
+  const ct = Buffer.concat([c.update(plain), c.final()]);
+  return Buffer.concat([iv, c.getAuthTag(), ct]);
+}
+export function open(key, blob, aad) {
+  const b = Buffer.from(blob);
+  const d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12));
+  if (aad) d.setAAD(Buffer.from(aad));
+  d.setAuthTag(b.subarray(12, 28));
+  return Buffer.concat([d.update(b.subarray(28)), d.final()]);
+}
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT NOT NULL, admin INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY, person TEXT NOT NULL, name TEXT NOT NULL, pub TEXT NOT NULL, app TEXT, version TEXT,
+  apps TEXT NOT NULL DEFAULT '{}', added INTEGER NOT NULL, seen INTEGER, ip TEXT, synced INTEGER, removed INTEGER);
+CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, person TEXT, made INTEGER NOT NULL, expires INTEGER NOT NULL, used_by TEXT);
+CREATE TABLE IF NOT EXISTS records (
+  coll TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL, share TEXT NOT NULL DEFAULT 'private',
+  rev INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL, by TEXT, data BLOB,
+  PRIMARY KEY (coll, id));
+CREATE INDEX IF NOT EXISTS records_rev ON records (rev);
+CREATE TABLE IF NOT EXISTS files (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, type TEXT, owner TEXT NOT NULL, added INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, made INTEGER NOT NULL, expires INTEGER NOT NULL, label TEXT);
+CREATE TABLE IF NOT EXISTS log (ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT);
+`;
+
+export function openStore(dataDir, { env = process.env, now = () => Date.now() } = {}) {
+  const tmpDir = join(dataDir, 'tmp');
+  mkdirSync(tmpDir, { recursive: true });
+  mkdirSync(join(dataDir, 'files'), { recursive: true });
+  const keys = openKeys(dataDir, tmpDir, env);
+  const key = keys.data._key;
+  const db = new DatabaseSync(join(dataDir, 'plenty.db'));
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  db.exec(SCHEMA);
+
+  const meta = {
+    get(k, d = null) {
+      const r = db.prepare('SELECT v FROM meta WHERE k = ?').get(k);
+      return r ? JSON.parse(r.v) : d;
+    },
+    set(k, v) {
+      db.prepare('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v').run(k, JSON.stringify(v));
+    },
+  };
+  const nextRev = () => {
+    const r = meta.get('rev', 0) + 1;
+    meta.set('rev', r);
+    return r;
+  };
+  const note = (kind, detail = {}) => {
+    db.prepare('INSERT INTO log (ts, kind, detail) VALUES (?, ?, ?)').run(now(), kind, JSON.stringify(detail));
+  };
+  const tx = (fn) => {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const out = fn();
+      db.exec('COMMIT');
+      return out;
+    } catch (e) {
+      db.exec('ROLLBACK');
+      throw e;
+    }
+  };
+
+  /** Can this person see a record shared this way? (See parseShare.) */
+  const canSee = (person, owner, share) => {
+    if (owner === person) return true;
+    const s = parseShare(share);
+    return s.kind === 'household' || (s.kind === 'people' && s.people.includes(person));
+  };
+  /** Can this person change it? The owner always; others only if it isn't shared view-only. */
+  const canEdit = (person, owner, share) => owner === person || (canSee(person, owner, share) && !parseShare(share).view);
+
+  const S = {
+    db,
+    key,
+    serverId: keys.data.serverId,
+    loginSecret: Buffer.from(keys.data.loginSecret, 'base64url'),
+    meta,
+    note,
+    tx,
+    canSee,
+    canEdit,
+    close: () => db.close(),
+
+    // ---- the household ----
+    house() {
+      return meta.get('house', null);
+    },
+    setHouse(h) {
+      meta.set('house', h);
+    },
+
+    // ---- people ----
+    people() {
+      return db.prepare('SELECT id, name, admin, added FROM people ORDER BY added').all();
+    },
+    person(id) {
+      return db.prepare('SELECT id, name, admin, added FROM people WHERE id = ?').get(id) ?? null;
+    },
+    addPerson(name, admin = false) {
+      const id = newId('per', 6);
+      db.prepare('INSERT INTO people (id, name, admin, added) VALUES (?, ?, ?, ?)').run(id, name, admin ? 1 : 0, now());
+      return S.person(id);
+    },
+    renamePerson(id, name) {
+      db.prepare('UPDATE people SET name = ? WHERE id = ?').run(name, id);
+    },
+
+    // ---- phones ----
+    devices({ all = false } = {}) {
+      return db.prepare(`SELECT * FROM devices ${all ? '' : 'WHERE removed IS NULL'} ORDER BY added`).all().map((d) => ({ ...d, apps: JSON.parse(d.apps) }));
+    },
+    device(id) {
+      const d = db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
+      return d ? { ...d, apps: JSON.parse(d.apps) } : null;
+    },
+    addDevice({ person, name, pub, app, version }) {
+      const id = newId('dev', 9);
+      db.prepare('INSERT INTO devices (id, person, name, pub, app, version, apps, added) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, person, name, pub, app ?? null, version ?? null, JSON.stringify(app ? { [app]: version ?? null } : {}), now());
+      return S.device(id);
+    },
+    touchDevice(id, { ip, app, version, synced } = {}) {
+      const d = S.device(id);
+      if (!d) return;
+      const apps = { ...d.apps };
+      if (app) apps[app] = version ?? apps[app] ?? null;
+      db.prepare('UPDATE devices SET seen = ?, ip = COALESCE(?, ip), app = COALESCE(?, app), version = COALESCE(?, version), apps = ?, synced = COALESCE(?, synced) WHERE id = ?').run(now(), ip ?? null, app ?? null, version ?? null, JSON.stringify(apps), synced ?? null, id);
+    },
+    renameDevice(id, name) {
+      db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(name, id);
+    },
+    removeDevice(id) {
+      db.prepare('UPDATE devices SET removed = ? WHERE id = ? AND removed IS NULL').run(now(), id);
+    },
+
+    // ---- join codes (only their hashes are kept) ----
+    addInvite(code, { person = null, ttlMs }) {
+      db.prepare('DELETE FROM invites WHERE expires < ?').run(now());
+      db.prepare('INSERT INTO invites (hash, person, made, expires) VALUES (?, ?, ?, ?)').run(b64u(sha256(code)), person, now(), now() + ttlMs);
+    },
+    useInvite(code, deviceId) {
+      const hash = b64u(sha256(String(code)));
+      const r = db.prepare('SELECT * FROM invites WHERE hash = ?').get(hash);
+      if (!r || r.used_by || r.expires < now()) return null;
+      db.prepare('UPDATE invites SET used_by = ? WHERE hash = ?').run(deviceId, hash);
+      return r;
+    },
+    peekInvite(code) {
+      const r = db.prepare('SELECT * FROM invites WHERE hash = ?').get(b64u(sha256(String(code))));
+      return r && !r.used_by && r.expires >= now() ? r : null;
+    },
+
+    // ---- records ----
+    getRecord(coll, id) {
+      return db.prepare('SELECT * FROM records WHERE coll = ? AND id = ?').get(coll, id) ?? null;
+    },
+    readData(row) {
+      if (!row || row.deleted || !row.data) return null;
+      return JSON.parse(open(key, row.data, `${row.coll}/${row.id}`).toString('utf8'));
+    },
+    /** Writes one record (the caller has checked it may). Returns the new rev. */
+    putRecord({ coll, id, owner, share, deleted, data, by }) {
+      const rev = nextRev();
+      const blob = deleted ? null : seal(key, Buffer.from(JSON.stringify(data)), `${coll}/${id}`);
+      db.prepare(`INSERT INTO records (coll, id, owner, share, rev, deleted, updated, by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(coll, id) DO UPDATE SET share = excluded.share, rev = excluded.rev, deleted = excluded.deleted, updated = excluded.updated, by = excluded.by, data = excluded.data`)
+        .run(coll, id, owner, share, rev, deleted ? 1 : 0, now(), by ?? null, blob);
+      return rev;
+    },
+    /** Changes after `since` that this person can see, in the given collections, oldest first. */
+    changes(person, colls, since, limit = 500) {
+      const ph = colls.map(() => '?').join(',');
+      const rows = db.prepare(`SELECT * FROM records WHERE rev > ? AND coll IN (${ph}) ORDER BY rev LIMIT ?`).all(since, ...colls, limit + 1);
+      const more = rows.length > limit;
+      const out = [];
+      let last = since;
+      for (const r of rows.slice(0, limit)) {
+        last = r.rev;
+        if (!canSee(person, r.owner, r.share)) continue;
+        out.push({ c: r.coll, id: r.id, rev: r.rev, owner: r.owner, share: r.share, deleted: !!r.deleted, updated: r.updated, data: r.deleted ? null : JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8')) });
+      }
+      return { changes: out, until: last, more };
+    },
+    /** Everything one person can see in a collection (downloads, the web page). */
+    allVisible(person, coll) {
+      return db.prepare('SELECT * FROM records WHERE coll = ? AND deleted = 0 ORDER BY id').all(coll)
+        .filter((r) => person === '*' || canSee(person, r.owner, r.share))
+        .map((r) => ({ id: r.id, owner: r.owner, share: r.share, updated: r.updated, data: JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8')) }));
+    },
+    counts() {
+      return db.prepare('SELECT coll, owner, COUNT(*) AS n FROM records WHERE deleted = 0 GROUP BY coll, owner').all();
+    },
+    rev: () => meta.get('rev', 0),
+
+    // ---- files: content-addressed by the sha256 of the plain bytes, sealed on disk ----
+    putFile(bytes, { type, owner }) {
+      const hash = b64u(sha256(bytes));
+      const path = join(dataDir, 'files', hash);
+      if (!existsSync(path)) {
+        atomicWriteSync(path, seal(key, bytes, `file/${hash}`), tmpDir);
+        db.prepare('INSERT OR IGNORE INTO files (hash, size, type, owner, added) VALUES (?, ?, ?, ?, ?)').run(hash, bytes.length, type ?? null, owner, now());
+      }
+      return hash;
+    },
+    getFile(hash) {
+      const row = db.prepare('SELECT * FROM files WHERE hash = ?').get(hash);
+      if (!row) return null;
+      return { ...row, bytes: open(key, readFileSync(join(dataDir, 'files', hash)), `file/${hash}`) };
+    },
+    storage() {
+      const f = db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM files').get().n;
+      const r = db.prepare('SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM records').get().n;
+      return { files: f, records: r };
+    },
+
+    // ---- web sessions (hashes of the cookie only) ----
+    addSession(token, ttlMs, label) {
+      db.prepare('DELETE FROM sessions WHERE expires < ?').run(now());
+      db.prepare('INSERT INTO sessions (hash, made, expires, label) VALUES (?, ?, ?, ?)').run(b64u(sha256(token)), now(), now() + ttlMs, label ?? null);
+    },
+    session(token) {
+      const r = db.prepare('SELECT * FROM sessions WHERE hash = ?').get(b64u(sha256(String(token))));
+      return r && r.expires >= now() ? r : null;
+    },
+    dropSession(token) {
+      db.prepare('DELETE FROM sessions WHERE hash = ?').run(b64u(sha256(String(token))));
+    },
+    dropAllSessions() {
+      db.exec('DELETE FROM sessions');
+    },
+  };
+  return S;
+}
