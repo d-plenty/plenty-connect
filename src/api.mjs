@@ -314,6 +314,30 @@ export function makeApi(S, { now = () => Date.now(), log = () => {} } = {}) {
     return { ok: true, signedOut: true };
   });
 
+  /** A short list of one kind of data for the web page (names and who has them, never the contents). */
+  on('GET', '/api/v1/web/list/([a-z]+)', 'web', ({ m }) => {
+    const coll = m[1];
+    if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
+    const names = Object.fromEntries(S.people().map((p) => [p.id, p.name]));
+    const label = (d) => String(d.name ?? d.title ?? d.path ?? d.list ?? d.number ?? '').slice(0, 120);
+    const items = S.allVisible('*', coll).map((r) => {
+      const s = parseShare(r.share);
+      return {
+        id: r.id,
+        label: label(r.data),
+        group: String(r.data.list ?? r.data.calendar ?? (r.data.path ? String(r.data.path).split('/').slice(0, -1).join('/') : '') ?? '').slice(0, 120),
+        color: typeof r.data.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.data.color) ? r.data.color : null,
+        kind: r.data.kind ?? null,
+        locked: !!r.data.locked,
+        owner: names[r.owner] ?? 'Someone',
+        share: s.kind === 'household' ? 'Whole household' : s.kind === 'people' ? s.people.map((p) => names[p] ?? 'someone').join(', ') : 'Only them',
+        view: s.view,
+        updated: r.updated,
+      };
+    });
+    return { items };
+  });
+
   /** Download one kind of data: everything on the server, or one person's. */
   on('GET', '/api/v1/web/download/([a-z]+)', 'web', ({ m, query }) => {
     const coll = m[1];
