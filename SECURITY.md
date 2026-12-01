@@ -1,7 +1,7 @@
 # Security and privacy
 
 Plenty Connect is the household's own server. It's designed so that only your household's phones and the people
-who know the household passphrase can get at anything, and so that a copied disk or backup is unreadable.
+who are admins (with their own passphrase, or their phone) can get at anything, and so that a copied disk or backup is unreadable.
 
 ## How it's protected
 
@@ -17,7 +17,11 @@ who know the household passphrase can get at anything, and so that a copied disk
   as someone already on the server.
 - **Sharing**: every record is private, shared with picked people, or with the household, and the server checks
   that on every read and write.
-- **The web page**: the household passphrase is stored as an scrypt hash; sessions are random 256-bit tokens kept
+- **The web page is for admins only.** Each person has their own passphrase, stored as an scrypt hash. An admin
+  signs in with their name and passphrase, or by scanning a sign-in QR code with the Plenty Connect app on their
+  phone (the phone says yes with its signed key; the page that asked holds a second secret, so a photo of the code
+  is no use). A wrong name, passphrase or non-admin all get the same answer. Taking admin away ends their sessions,
+  and the last admin can't be removed. Sessions are random 256-bit tokens kept
   only as hashes, in `HttpOnly`, `SameSite=Strict` cookies (`Secure` over https). Requests from other sites are
   refused. Wrong passphrases are slowed down per address and across all addresses. Strict security headers:
   a Content Security Policy with no inline scripts, no framing, no referrer, HSTS over https.
@@ -29,7 +33,7 @@ who know the household passphrase can get at anything, and so that a copied disk
 ## What it can't protect against
 
 - It isn't end-to-end encrypted: the server can read the household's data, so its web page can show it and let
-  you download it. Anyone with the passphrase can see everything on the web page.
+  you download it. Any admin can see everything on the web page.
 - Someone with both your data folder and its key.
 - The web page over plain http at home: the passphrase crosses your own network unencrypted. Use https if that
   matters to you.

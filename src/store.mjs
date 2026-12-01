@@ -140,6 +140,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
   const db = new DatabaseSync(join(dataDir, 'plenty.db'));
   db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
   db.exec(SCHEMA);
+  // 0.4: everyone has their own passphrase (admins sign in to the web page with it), and a session belongs to a person
+  const hasColumn = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  if (!hasColumn('people', 'pass')) db.exec('ALTER TABLE people ADD COLUMN pass TEXT');
+  if (!hasColumn('sessions', 'person')) db.exec('ALTER TABLE sessions ADD COLUMN person TEXT');
 
   const meta = {
     get(k, d = null) {
@@ -201,13 +205,48 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     setHouse(h) {
       meta.set('house', h);
     },
+    /**
+     * Servers from before 0.4 had one household passphrase. It becomes the passphrase of whoever set the server
+     * up (the first admin), and the household one is dropped. Old sign-ins end: sign in again with your name.
+     */
+    migratePassphrase() {
+      const h = meta.get('house', null);
+      if (!h?.pass) return false;
+      const first = db.prepare('SELECT id FROM people WHERE admin = 1 ORDER BY added LIMIT 1').get() ?? db.prepare('SELECT id FROM people ORDER BY added LIMIT 1').get();
+      if (first) {
+        db.prepare('UPDATE people SET pass = COALESCE(pass, ?), admin = 1 WHERE id = ?').run(JSON.stringify(h.pass), first.id);
+      }
+      delete h.pass;
+      meta.set('house', h);
+      db.exec('DELETE FROM sessions WHERE person IS NULL');
+      note('passphrase-moved', { to: first?.id ?? null });
+      return true;
+    },
 
     // ---- people ----
     people() {
-      return db.prepare('SELECT id, name, admin, added FROM people ORDER BY added').all();
+      return db.prepare('SELECT id, name, admin, added, pass IS NOT NULL AS hasPass FROM people ORDER BY added').all();
     },
     person(id) {
-      return db.prepare('SELECT id, name, admin, added FROM people WHERE id = ?').get(id) ?? null;
+      return db.prepare('SELECT id, name, admin, added, pass IS NOT NULL AS hasPass FROM people WHERE id = ?').get(id) ?? null;
+    },
+    /** For signing in: the person with this name (any case), with their passphrase hash. */
+    personByName(name) {
+      const r = db.prepare('SELECT id, name, admin, added, pass FROM people WHERE lower(name) = lower(?) ORDER BY added LIMIT 1').get(String(name ?? '').trim());
+      return r ? { ...r, pass: r.pass ? JSON.parse(r.pass) : null } : null;
+    },
+    passOf(id) {
+      const p = db.prepare('SELECT pass FROM people WHERE id = ?').get(id)?.pass;
+      return p ? JSON.parse(p) : null;
+    },
+    setPass(id, hash) {
+      db.prepare('UPDATE people SET pass = ? WHERE id = ?').run(JSON.stringify(hash), id);
+    },
+    setAdmin(id, admin) {
+      db.prepare('UPDATE people SET admin = ? WHERE id = ?').run(admin ? 1 : 0, id);
+    },
+    admins() {
+      return db.prepare('SELECT id FROM people WHERE admin = 1').all().map((r) => r.id);
     },
     addPerson(name, admin = false) {
       const id = newId('per', 6);
@@ -361,9 +400,12 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     },
 
     // ---- web sessions (hashes of the cookie only) ----
-    addSession(token, ttlMs, label) {
+    addSession(token, ttlMs, label, person) {
       db.prepare('DELETE FROM sessions WHERE expires < ?').run(now());
-      db.prepare('INSERT INTO sessions (hash, made, expires, label) VALUES (?, ?, ?, ?)').run(b64u(sha256(token)), now(), now() + ttlMs, label ?? null);
+      db.prepare('INSERT INTO sessions (hash, made, expires, label, person) VALUES (?, ?, ?, ?, ?)').run(b64u(sha256(token)), now(), now() + ttlMs, label ?? null, person ?? null);
+    },
+    dropSessionsOf(person) {
+      db.prepare('DELETE FROM sessions WHERE person = ?').run(person);
     },
     session(token) {
       const r = db.prepare('SELECT * FROM sessions WHERE hash = ?').get(b64u(sha256(String(token))));

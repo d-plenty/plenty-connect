@@ -66,7 +66,7 @@ test('set up the household', async () => {
 
 test('wrong passphrase is refused, right one signs in', async () => {
   assert.equal((await req('POST', '/api/v1/web/login', { body: { passphrase: 'nope nope nope' } })).status, 401);
-  assert.equal((await req('POST', '/api/v1/web/login', { body: { passphrase: 'bin night kettle reef' } })).status, 200);
+  assert.equal((await req('POST', '/api/v1/web/login', { body: { name: 'declan', passphrase: 'bin night kettle reef' } })).status, 200);
   assert.equal((await req('GET', '/api/v1/web/overview')).status, 401, 'no cookie, no page');
 });
 

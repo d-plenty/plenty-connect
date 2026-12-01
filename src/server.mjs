@@ -32,6 +32,7 @@ const hsts = (req) => (req?.socket?.encrypted || /^https$/i.test(String(req?.hea
 
 export function makeServer({ dataDir, env = process.env, now = () => Date.now(), log = (...a) => console.error(...a), fetchFn = fetch, timers = true } = {}) {
   const S = openStore(dataDir, { env, now });
+  S.migratePassphrase();
   const ha = makeHA(S, { now, log, fetchFn });
   const links = makeLinks(S, { now, log, fetchFn });
   const backups = makeBackups(S, { now, log });
