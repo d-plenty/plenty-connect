@@ -55,10 +55,10 @@
     <string name="cn_failed">That didn\'t work: %1$s</string>
     <string name="cn_done">Done</string>
 
-    <string name="cn_people">People</string>
-    <string name="cn_people_desc">Everyone on the server. Admins can open the web page and run the server from this app.</string>
-    <string name="cn_people_label">People</string>
-    <string name="cn_person_desc">Their phones, whether they\'re an admin, and their passphrase for the web page.</string>
+    <string name="cn_people">Users</string>
+    <string name="cn_people_desc">Everyone on the server, with each of their phones and tablets once and the Plenty apps on it. Admins can open the web page and run the server from this app.</string>
+    <string name="cn_people_label">People and devices</string>
+    <string name="cn_person_desc">Their devices, whether they\'re an admin, and their passphrase for the web page.</string>
     <string name="cn_add_person">Add someone</string>
     <string name="cn_add_person_hint">Their name</string>
     <string name="cn_admin_yes">Admin</string>
@@ -72,20 +72,20 @@
     <string name="cn_set_pass_hint">New passphrase</string>
     <string name="cn_pass_set">Set</string>
     <string name="cn_pass_not_set">Not set</string>
-    <string name="cn_add_phone_for">Add a phone for %1$s</string>
-    <string name="cn_their_phones">Their phones</string>
+    <string name="cn_add_phone_for">Add a device for %1$s</string>
+    <string name="cn_their_phones">Their devices</string>
 
-    <string name="cn_phones">Phones</string>
-    <string name="cn_phones_desc">Every phone and app joined to the server. Remove one and it stops syncing.</string>
-    <string name="cn_phone_desc">Rename it or remove it from the server.</string>
-    <string name="cn_add_phone">Add a phone</string>
-    <string name="cn_add_phone_info">Shows a QR code to scan with the new phone. It works once and runs out in 15 minutes.</string>
+    <string name="cn_phones">Devices</string>
+    <string name="cn_phones_desc">Every phone and tablet on the server, with the Plenty apps on it. Remove one and every app on it stops syncing.</string>
+    <string name="cn_phone_desc">The Plenty apps on it. Rename it or remove it (every app on it) from the server.</string>
+    <string name="cn_add_phone">Add a device</string>
+    <string name="cn_add_phone_info">Shows a QR code to scan with the new phone or tablet. It can connect every Plenty app on it at once. It works once and runs out in 15 minutes.</string>
     <string name="cn_add_phone_who">Who is it for?</string>
     <string name="cn_someone_new">Someone new</string>
-    <string name="cn_qr_title">Scan with the new phone</string>
+    <string name="cn_qr_title">Scan with the new device</string>
     <string name="cn_qr_body">In any Plenty app: Settings, Plenty Connect, Scan the QR code. Or point the phone\'s camera at it. It works once, for 15 minutes.</string>
     <string name="cn_remove_phone">Remove from the server</string>
-    <string name="cn_remove_phone_sure">Remove %1$s? It stops syncing. What it already shared stays on the server.</string>
+    <string name="cn_remove_phone_sure">Remove %1$s? Every Plenty app on it stops syncing. What it already shared stays on the server.</string>
     <string name="cn_last_seen">Last seen</string>
     <string name="cn_never">Never</string>
     <string name="cn_apps_on_it">Apps</string>
@@ -179,4 +179,30 @@
     <string name="cn_licence_value">GPL-3.0</string>
     <string name="cn_source">Source code</string>
     <string name="cn_privacy_note">No ads, no account, no analytics, no tracking. Plenty Connect only talks to your own server, over an encrypted link.</string>
+    <!-- 0.3: devices, the household's things, Home Assistant access -->
+    <string name="cn_app_synced">%1$s %2$s · synced %3$s</string>
+    <string name="cn_devices_count">%1$d devices</string>
+    <string name="cn_household_label">The household\'s things</string>
+    <string name="cn_house_calendars">Calendars</string>
+    <string name="cn_house_notes">Notes</string>
+    <string name="cn_house_lists">To-do lists</string>
+    <string name="cn_house_contacts">Family contacts</string>
+    <string name="cn_house_desc">The household owns these: every admin can change, rename, delete or re-share them, and they stay if an admin leaves. Everyone else gets what the share says.</string>
+    <string name="cn_house_new">New</string>
+    <string name="cn_house_name">Name</string>
+    <string name="cn_house_title">Title</string>
+    <string name="cn_house_text">Note</string>
+    <string name="cn_house_phones">Phone numbers (separate with commas)</string>
+    <string name="cn_house_colour">Colour</string>
+    <string name="cn_house_colour_hint">Like #3A8F5C. Each person can pick their own on their phone.</string>
+    <string name="cn_house_share">Who can see it</string>
+    <string name="cn_share_private">Only admins</string>
+    <string name="cn_share_view">Everyone in the household (view only)</string>
+    <string name="cn_share_edit">Everyone in the household (can change)</string>
+    <string name="cn_house_delete">Delete</string>
+    <string name="cn_house_delete_sure">Delete %1$s? It goes from every phone.</string>
+    <string name="cn_ha_access">Who gets Home Assistant</string>
+    <string name="cn_ha_everyone">Everyone in the household</string>
+    <string name="cn_ha_everyone_info">Turn off to pick who gets Home Assistant\'s lists and calendars. Taking it away takes them off that person\'s phones.</string>
+    <string name="cn_ha_new_users">New people get access</string>
 </resources>
