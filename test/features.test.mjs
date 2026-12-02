@@ -286,6 +286,37 @@ test('Home Assistant: a list can be turned off', async () => {
   assert.equal(r.json.lists.find((l) => l.entity === 'todo.jess').on, false);
 });
 
+test('Home Assistant: only the people picked get it; new people get it when that is on', async () => {
+  await app.ha.cycle();
+  const p = (await web('POST', '/api/v1/web/people', { name: 'Lodger' })).json.person;
+  const inv = await web('POST', '/api/v1/web/invite', { person: p.id });
+  const them = phone();
+  them.id = (await req('POST', '/api/v1/join', { body: { code: inv.json.code, device: { name: 'Lodger phone', pub: them.pub, app: 'todo', version: '0.6.0' } } })).json.deviceId;
+  let got = (await them.call('GET', '/api/v1/sync?c=todo&since=0')).json;
+  const item = got.changes.find((c) => c.data?.title === 'Put the bins out');
+  assert.ok(item, 'everyone has it to start with');
+  assert.equal(item.owner, 'ha', "Home Assistant's to-dos are Home Assistant's");
+  const until = got.until;
+  const self = (await web('GET', '/api/v1/web/overview')).json.me.id;
+  const st = await web('PATCH', '/api/v1/web/ha', { access: { everyone: false, people: [self], newUsers: false } });
+  assert.equal(st.json.access.everyone, false);
+  got = (await them.call('GET', `/api/v1/sync?c=todo,calendars,events&since=${until}`)).json;
+  assert.ok(got.changes.some((c) => c.id === item.id && c.deleted), 'taken off their phone');
+  assert.equal((await them.call('GET', '/api/v1/hello')).json.homeAssistant.connected, false);
+  assert.equal((await me.call('GET', '/api/v1/hello')).json.homeAssistant.connected, true);
+  const u = (await web('GET', '/api/v1/web/users')).json.users;
+  assert.equal(u.find((x) => x.id === p.id).homeAssistant, false);
+  // new people get it when "new users get access" is on
+  await web('PATCH', '/api/v1/web/ha', { access: { newUsers: true } });
+  const n = (await web('POST', '/api/v1/web/people', { name: 'Newbie' })).json.person;
+  assert.ok((await web('GET', '/api/v1/web/ha')).json.access.people.includes(n.id));
+  await web('PATCH', '/api/v1/web/ha', { access: { everyone: true } });
+  got = (await them.call('GET', '/api/v1/sync?c=todo&since=0')).json;
+  assert.ok(got.changes.some((c) => c.id === item.id && !c.deleted), 'and back again');
+  await web('DELETE', `/api/v1/web/people/${p.id}`);
+  await web('DELETE', `/api/v1/web/people/${n.id}`);
+});
+
 test('calendar links: reads .ics properly (dates, time zones, escapes, alarms skipped)', () => {
   const ev = parseIcs(ICS);
   assert.equal(ev.length, 2);

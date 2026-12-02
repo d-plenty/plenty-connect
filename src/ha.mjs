@@ -75,8 +75,9 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     const found = await listsOf({ url: u }, t);
     const lists = {};
     for (const l of found) lists[l.entity] = { name: l.name, on: old?.lists?.[l.entity]?.on ?? true };
-    saveCfg({ url: u, token: b64u(seal(S.key, Buffer.from(t), 'ha-token')), auto: !!auto, owner: owner ?? old?.owner ?? S.people()[0]?.id, lists, map: old?.map ?? {}, rev: old?.rev ?? S.rev(), lastOk: now(), error: null });
+    saveCfg({ ...(old ?? {}), url: u, token: b64u(seal(S.key, Buffer.from(t), 'ha-token')), auto: !!auto, owner: owner ?? old?.owner ?? S.people()[0]?.id, lists, map: old?.map ?? {}, rev: old?.rev ?? S.rev(), lastOk: now(), error: null });
     S.note('ha-connected', { lists: found.length });
+    applyAccess();
     return status();
   }
   function disconnect() {
@@ -99,10 +100,75 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     saveCfg(ha);
     return status();
   }
+  // ---------------------------------------------------------------- who can use Home Assistant
+  // access: { everyone: true } or { everyone: false, people: [ids], newUsers: bool }. Everything that comes from Home
+  // Assistant (to-do items, calendars, their events) is owned by "ha" and shared with exactly those people.
+  const accessOf = (ha) => ({ everyone: ha?.access?.everyone ?? true, people: ha?.access?.people ?? [], newUsers: ha?.access?.newUsers ?? true });
+  function shareFor(ha, view) {
+    const a = accessOf(ha);
+    const live = a.people.filter((id) => S.person(id));
+    const base = a.everyone ? 'household' : live.length ? `people:${live.join(',')}` : 'private';
+    return view && base !== 'private' ? `${base}:view` : base;
+  }
+  /** Can this person use Home Assistant (see its lists and calendars, and change them where allowed)? */
+  const canUse = (person) => {
+    const a = accessOf(cfg());
+    return a.everyone || a.people.includes(person);
+  };
+  /** Shares everything from Home Assistant with whoever has access now (phones that lost it drop it). */
+  function applyAccess() {
+    const ha = cfg();
+    const rows = S.db.prepare("SELECT coll, id FROM records WHERE owner = 'ha' AND deleted = 0").all();
+    for (const r of rows) S.reshare(r.coll, r.id, shareFor(ha, r.coll !== 'todo'));
+    // to-dos Home Assistant made before 0.6 were owned by whoever connected it: they're Home Assistant's now
+    if (ha && !ha.access?.moved) {
+      for (const id of Object.values(ha.map ?? {})) {
+        const cur = S.getRecord('todo', id);
+        if (cur && !cur.deleted && cur.owner === ha.owner && cur.by === 'ha') S.reshare('todo', id, shareFor(ha, false), HA_OWNER);
+      }
+      ha.access = { ...accessOf(ha), moved: true };
+      saveCfg(ha);
+    }
+  }
+  function setAccess({ everyone, people, newUsers }) {
+    const ha = cfg();
+    if (!ha) throw new HttpError(409, 'ha-off', 'Connect Home Assistant first.');
+    const a = accessOf(ha);
+    if (everyone != null) a.everyone = !!everyone;
+    if (Array.isArray(people)) {
+      for (const id of people) if (!S.person(String(id))) throw new HttpError(400, 'person', "One of those people isn't on this server any more.");
+      a.people = [...new Set(people.map(String))];
+    }
+    if (newUsers != null) a.newUsers = !!newUsers;
+    ha.access = { ...a, moved: ha.access?.moved ?? false };
+    saveCfg(ha);
+    applyAccess();
+    return status();
+  }
+  /** Someone new: they get Home Assistant if "new users get access" is on. */
+  function personAdded(id) {
+    const ha = cfg();
+    if (!ha) return;
+    const a = accessOf(ha);
+    if (a.everyone || !a.newUsers || a.people.includes(id)) return;
+    a.people.push(id);
+    ha.access = { ...a, moved: ha.access?.moved ?? false };
+    saveCfg(ha);
+    applyAccess();
+  }
+  function personRemoved(id) {
+    const ha = cfg();
+    if (!ha?.access?.people?.includes(id)) return;
+    ha.access.people = ha.access.people.filter((p) => p !== id);
+    saveCfg(ha);
+    applyAccess();
+  }
+
   function status() {
     const ha = cfg();
     if (!ha) return { connected: false };
     return {
+      access: accessOf(ha),
       connected: true, url: ha.url, auto: ha.auto, lists: Object.entries(ha.lists).map(([entity, l]) => ({ entity, name: l.name, on: l.on })),
       calendarSync: !!ha.calendarSync, calendars: Object.entries(ha.calendars ?? {}).map(([entity, c]) => ({ entity, name: c.name, on: c.on, count: c.count ?? 0 })),
       lastOk: ha.lastOk, error: ha.error,
@@ -113,7 +179,7 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
   // Records the phones already know how to show: a calendar "ha.<cal>" and events "ha.<event>" whose data.calendar
   // is "<cal>", owned by "ha" and shared view-only with the household.
   const HA_OWNER = 'ha';
-  const SHARE = 'household:view';
+  const share = (view) => shareFor(cfg(), view);
   const calKey = (entity) => `c${b64u(sha256(`cal\n${entity}`)).slice(0, 14)}`;
   const calRecord = (entity) => `ha.${calKey(entity)}`;
   const eventPrefix = (entity) => `ha.e${calKey(entity).slice(1, 9)}`;
@@ -122,9 +188,9 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
   function dropCalendar(entity) {
     const id = calRecord(entity);
     const cur = S.getRecord('calendars', id);
-    if (cur && !cur.deleted) S.putRecord({ coll: 'calendars', id, owner: HA_OWNER, share: SHARE, deleted: true, data: null, by: 'ha' });
+    if (cur && !cur.deleted) S.putRecord({ coll: 'calendars', id, owner: HA_OWNER, share: share(true), deleted: true, data: null, by: 'ha' });
     const old = S.db.prepare("SELECT id FROM records WHERE coll = 'events' AND id LIKE ? AND deleted = 0").all(`${eventPrefix(entity)}%`);
-    for (const o of old) S.putRecord({ coll: 'events', id: o.id, owner: HA_OWNER, share: SHARE, deleted: true, data: null, by: 'ha' });
+    for (const o of old) S.putRecord({ coll: 'events', id: o.id, owner: HA_OWNER, share: share(true), deleted: true, data: null, by: 'ha' });
   }
 
   const when = (x) => {
@@ -163,7 +229,7 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
       const calData = { name: c.name, color: c.color ?? null, kind: 'ha', entity, canAdd: !!(f & 1), canDelete: !!(f & 2), canChange: !!(f & 4) };
       const cur = S.getRecord('calendars', calId);
       const curData = cur && !cur.deleted ? S.readData(cur) : null;
-      if (!curData || JSON.stringify(curData) !== JSON.stringify(calData)) S.putRecord({ coll: 'calendars', id: calId, owner: HA_OWNER, share: SHARE, deleted: false, data: calData, by: 'ha' });
+      if (!curData || JSON.stringify(curData) !== JSON.stringify(calData)) S.putRecord({ coll: 'calendars', id: calId, owner: HA_OWNER, share: share(true), deleted: false, data: calData, by: 'ha' });
       const events = (await call(ha, 'GET', `/api/calendars/${encodeURIComponent(entity)}?start=${encodeURIComponent(from)}&end=${encodeURIComponent(to)}`)) ?? [];
       const keep = new Set();
       const prefix = eventPrefix(entity);
@@ -180,14 +246,14 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
         const old = S.getRecord('events', id);
         const oldData = old && !old.deleted ? S.readData(old) : null;
         if (!oldData || JSON.stringify(oldData) !== JSON.stringify(data)) {
-          S.putRecord({ coll: 'events', id, owner: HA_OWNER, share: SHARE, deleted: false, data, by: 'ha' });
+          S.putRecord({ coll: 'events', id, owner: HA_OWNER, share: share(true), deleted: false, data, by: 'ha' });
           did.calendar++;
         }
       }
       const gone = S.db.prepare("SELECT id FROM records WHERE coll = 'events' AND id LIKE ? AND deleted = 0").all(`${prefix}%`);
       for (const o of gone) {
         if (keep.has(o.id)) continue;
-        S.putRecord({ coll: 'events', id: o.id, owner: HA_OWNER, share: SHARE, deleted: true, data: null, by: 'ha' });
+        S.putRecord({ coll: 'events', id: o.id, owner: HA_OWNER, share: share(true), deleted: true, data: null, by: 'ha' });
         did.calendar++;
       }
       c.count = keep.size;
@@ -277,7 +343,7 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
           const curData = cur && !cur.deleted ? S.readData(cur) : null;
           const data = { ...(curData ?? {}), ...toData(entity, l.name, it) };
           if (!curData || !same(curData, data) || curData.haList !== entity) {
-            S.putRecord({ coll: 'todo', id, owner: cur?.owner ?? ha.owner, share: cur?.share ?? 'household', deleted: false, data, by: 'ha' });
+            S.putRecord({ coll: 'todo', id, owner: cur?.owner ?? HA_OWNER, share: cur?.share ?? share(false), deleted: false, data, by: 'ha' });
             did.read++;
           }
         }
@@ -366,9 +432,10 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
    * calendar's record id ("ha.c…"), [id] the event's ("ha.e…", for change and delete). Afterwards the calendars
    * are read again, so every phone gets Home Assistant's own copy.
    */
-  async function editCalendarEvent({ op, calendar, id, event }) {
+  async function editCalendarEvent({ op, calendar, id, event, person = null }) {
     const ha = cfg();
     if (!ha || !ha.calendarSync) throw new HttpError(409, 'ha-off', 'Home Assistant calendars aren\'t turned on.');
+    if (person && !canUse(person)) throw new HttpError(403, 'ha-access', 'An admin hasn\'t given you Home Assistant on this server.');
     const entity = Object.keys(ha.calendars ?? {}).find((e) => calRecord(e) === calendar && ha.calendars[e].on);
     if (!entity) throw new HttpError(404, 'not-found', 'That isn\'t a Home Assistant calendar on this server.');
     const f = ha.calendars[entity].features ?? 0;
@@ -403,5 +470,12 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     return { ok: true };
   }
 
-  return { connect, disconnect, setLists, status, cycle, editCalendarEvent };
+  // after an update: move old Home Assistant to-dos to "ha" and share everything the 0.6 way
+  try {
+    if (cfg()) applyAccess();
+  } catch (e) {
+    log('plenty-connect: sharing Home Assistant things failed', e);
+  }
+
+  return { connect, disconnect, setLists, status, cycle, editCalendarEvent, setAccess, canUse, personAdded, personRemoved };
 }

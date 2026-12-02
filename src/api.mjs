@@ -7,13 +7,13 @@
 import { fingerprint } from './box.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
-import { COLLECTIONS, isCollection, parseShare, b64u } from './store.mjs';
+import { COLLECTIONS, isCollection, parseShare, b64u, sha256, HOUSEHOLD } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
 import { toDownload } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -119,7 +119,25 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   };
 
   const personOut = (p) => p && { id: p.id, name: p.name, admin: !!p.admin, hasPassphrase: !!p.hasPass };
-  const deviceOut = (d) => ({ id: d.id, name: d.name, person: d.person, app: d.app, version: d.version, apps: d.apps, added: d.added, seen: d.seen, synced: d.synced, removed: d.removed ?? null });
+  const deviceOut = (d) => ({ id: d.id, name: d.name, person: d.person, app: d.app, version: d.version, apps: d.apps, added: d.added, seen: d.seen, synced: d.synced, removed: d.removed ?? null, device: d.grp ? `grp_${d.grp.slice(0, 12)}` : d.id });
+  /** A phone's group: its Android ID (the same for every app signed with the Plenty key), hashed with this server's id. */
+  const groupOf = (g) => {
+    const x = String(g ?? '').trim();
+    return /^[A-Za-z0-9_-]{8,128}$/.test(x) ? b64u(sha256(`${S.serverId}\n${x}`)).slice(0, 22) : null;
+  };
+  /** Shown on phones and the web page: who something is shared with, in words. */
+  const names = () => Object.fromEntries(S.people().map((p) => [p.id, p.name]));
+  const listNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
+  const ownerName = (owner, n = names()) => (owner === HOUSEHOLD ? 'The household' : owner === 'ha' ? 'Home Assistant' : n[owner] ?? 'Someone');
+  const shareLabel = (owner, share, n = names()) => {
+    const s = parseShare(share);
+    const how = s.view ? 'view only' : 'can change';
+    if (s.kind === 'household') return `Everyone in the household (${how})`;
+    if (s.kind === 'people') return `${listNames(s.people.map((p) => n[p] ?? 'someone'))} (${how})`;
+    return owner === HOUSEHOLD ? 'Only admins' : owner === 'ha' ? 'Nobody (no one has Home Assistant)' : `Only ${n[owner] ?? 'them'}`;
+  };
+  /** Deleting and re-sharing: the owner (every admin, for the household's things), or anyone who can change a household or Home Assistant thing. */
+  const mayManage = (person, row) => S.owns(person, row.owner) || ((row.owner === HOUSEHOLD || row.owner === 'ha') && S.canEdit(person, row.owner, row.share));
 
   const checkShare = (share) => {
     const s = parseShare(share);
@@ -251,23 +269,43 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     // an existing person itself, or anyone with a code could join as someone else and see their things.)
     let person = inv.person ? S.person(inv.person) : null;
     if (inv.person && !person) throw new HttpError(403, 'code', "The person that code was made for isn't on this server any more.");
-    if (!person) person = S.addPerson(cleanName(body.name, 'name'));
-    const d = S.addDevice({ person: person.id, name: devName, pub: dev.pub, app: String(dev.app ?? '').slice(0, 40) || null, version: String(dev.version ?? '').slice(0, 20) || null });
+    if (!person) {
+      person = S.addPerson(cleanName(body.name, 'name'));
+      ha?.personAdded?.(person.id);
+    }
+    const d = S.addDevice({ person: person.id, name: devName, pub: dev.pub, app: String(dev.app ?? '').slice(0, 40) || null, version: String(dev.version ?? '').slice(0, 20) || null, grp: groupOf(dev.group) });
     if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
     S.note('phone-joined', { device: d.id, person: person.id, ip });
-    return { ok: true, serverId: S.serverId, deviceId: d.id, person: personOut(person), house: h.name, addresses: addresses(), box: S.boxKey.pub };
+    return { ok: true, serverId: S.serverId, deviceId: d.id, deviceName: d.name, person: personOut(person), house: h.name, addresses: addresses(), box: S.boxKey.pub };
+  });
+  /**
+   * Before joining: what the code is for, so the join screen can say "Joining Home as Declan" with the name filled
+   * in and locked (a code made for someone), or ask for a name (a code for someone new). Doesn't use the code up.
+   */
+  on('POST', '/api/v1/join/preview', 'open', ({ body, ip }) => {
+    const h = S.house();
+    if (!h) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+    slowDown(ip);
+    const inv = S.peekInvite(body.code);
+    if (!inv) {
+      failed(ip);
+      throw new HttpError(403, 'code', 'That code has run out or was already used. Show a new QR code on the server\'s web page.');
+    }
+    const p = inv.person ? S.person(inv.person) : null;
+    return { house: h.name, person: p ? { name: p.name } : null, addresses: addresses(), expires: inv.expires };
   });
 
   // ---- phones ----
   on('GET', '/api/v1/hello', 'phone', ({ dev, query }) => {
     const h = S.house();
-    S.touchDevice(dev.id, { app: query.get('app') || undefined, version: query.get('version') || undefined });
+    S.touchDevice(dev.id, { app: query.get('app') || undefined, version: query.get('version') || undefined, grp: groupOf(query.get('group')) ?? undefined });
+    const me = S.device(dev.id);
     return {
       serverId: S.serverId,
       version: VERSION,
       box: S.boxKey.pub,
       house: h.name,
-      you: { device: dev.id, person: personOut(S.person(dev.person)) },
+      you: { device: dev.id, deviceName: me?.name ?? null, person: personOut(S.person(dev.person)), apps: S.sameDevice(dev.id).map((d) => ({ app: d.app, version: d.version, synced: d.synced })) },
       people: S.people().map(personOut),
       addresses: addresses(),
       rev: S.rev(),
@@ -275,7 +313,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       backups: h.backups,
       homeAssistant: (() => {
         const st = ha?.status();
-        return st?.connected ? { connected: true, lists: st.lists.filter((l) => l.on).map((l) => ({ entity: l.entity, name: l.name })) } : { connected: false };
+        return st?.connected && ha.canUse(dev.person) ? { connected: true, lists: st.lists.filter((l) => l.on).map((l) => ({ entity: l.entity, name: l.name })) } : { connected: false };
       })(),
       maps: { preferServer: maps?.info().preferServer ?? false },
     };
@@ -296,32 +334,44 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const list = Array.isArray(body.changes) ? body.changes : null;
     if (!list) throw new HttpError(400, 'changes', 'Send { changes: [...] }.');
     if (list.length > 1000) throw new HttpError(413, 'too-many', 'Send at most 1000 changes at a time.');
+    // 0.6 apps: the last change wins; what it replaced is kept in the record's versions on the server
+    const lastWins = body.lastWins === true;
+    const admin = S.isAdmin(dev.person);
     const results = S.tx(() => list.map((ch) => {
       const c = String(ch.c ?? '');
       const id = String(ch.id ?? '');
       if (!isCollection(c) || !/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) return { c, id, error: 'bad' };
       const cur = S.getRecord(c, id);
       const base = ch.base == null ? 0 : Number(ch.base);
+      // a deleted record can be made again by anyone (it isn't anyone's any more)
+      const live = cur && !cur.deleted ? cur : null;
+      let won = false;
       if (cur && cur.rev !== base) {
-        if (!S.canSee(dev.person, cur.owner, cur.share)) return { c, id, error: 'taken' };
-        return { c, id, conflict: true, current: { rev: cur.rev, deleted: !!cur.deleted, share: cur.share, owner: cur.owner, data: S.readData(cur) } };
+        if (live && !S.canSee(dev.person, cur.owner, cur.share)) return { c, id, error: 'taken' };
+        if (!lastWins || (live && !S.canEdit(dev.person, cur.owner, cur.share))) {
+          return { c, id, conflict: true, current: { rev: cur.rev, deleted: !!cur.deleted, share: cur.share, owner: cur.owner, data: S.readData(cur) } };
+        }
+        won = !!live;
       }
-      if (!cur && base !== 0) return { c, id, conflict: true, current: null };
-      if (cur && !S.canEdit(dev.person, cur.owner, cur.share)) return { c, id, error: 'view-only' };
-      const isOwner = !cur || cur.owner === dev.person;
-      let share = cur ? cur.share : 'private';
-      if (ch.share != null) {
-        if (!isOwner) return { c, id, error: 'not-owner' };
+      if (!cur && base !== 0 && !lastWins) return { c, id, conflict: true, current: null };
+      if (live && !S.canEdit(dev.person, live.owner, live.share)) return { c, id, error: 'view-only' };
+      // new: theirs, or the household's (an admin making a household calendar, list or contact on a phone)
+      let owner = live ? live.owner : (cur && cur.owner === HOUSEHOLD) || ch.owner === HOUSEHOLD ? HOUSEHOLD : dev.person;
+      if (!live && owner === HOUSEHOLD && !admin) owner = dev.person;
+      const manage = !live || mayManage(dev.person, live);
+      let share = live ? live.share : cur && owner === HOUSEHOLD ? cur.share : 'private';
+      if (ch.share != null && ch.share !== share) {
+        if (!manage) return { c, id, error: 'not-owner' };
         try {
           share = checkShare(ch.share);
         } catch (e) {
           return { c, id, error: e.code };
         }
       }
-      if (ch.deleted && !isOwner) return { c, id, error: 'not-owner' };
+      if (ch.deleted && live && !manage) return { c, id, error: 'not-owner' };
       if (!ch.deleted && (ch.data == null || typeof ch.data !== 'object')) return { c, id, error: 'no-data' };
-      const rev = S.putRecord({ coll: c, id, owner: cur ? cur.owner : dev.person, share, deleted: !!ch.deleted, data: ch.data, by: dev.id });
-      return { c, id, ok: true, rev };
+      const rev = S.putRecord({ coll: c, id, owner, share, deleted: !!ch.deleted, data: ch.deleted ? null : ch.data, by: dev.id, keep: won });
+      return { c, id, ok: true, rev, owner, share, ...(won ? { replaced: true } : {}) };
     }));
     S.touchDevice(dev.id, { synced: now() });
     return { results, rev: S.rev() };
@@ -355,10 +405,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { codes };
   });
 
-  on('POST', '/api/v1/leave', 'phone', ({ dev }) => {
-    S.removeDevice(dev.id);
-    S.note('phone-left', { device: dev.id });
-    return { ok: true };
+  /** Leave: this app, or (all: true) every Plenty app on this phone. */
+  on('POST', '/api/v1/leave', 'phone', ({ dev, body }) => {
+    const which = body.all === true ? S.sameDevice(dev.id) : [S.device(dev.id)];
+    for (const d of which) S.removeDevice(d.id);
+    S.note('phone-left', { device: dev.id, apps: which.length });
+    return { ok: true, left: which.map((d) => d.app) };
   });
 
   // ---- the web page ----
@@ -381,6 +433,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       addresses: addresses(),
       phones: devices.map(deviceOut),
       people: S.people().map(personOut),
+      users: S.people().map((p) => ({ ...personOut(p), devices: devicesOf(p.id) })),
       lastSync,
       storage: S.storage(),
       counts,
@@ -423,7 +476,135 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { ok: true };
   });
 
-  on('POST', '/api/v1/web/people', 'web', ({ body }) => ({ person: personOut(S.addPerson(cleanName(body.name, 'name'))) }));
+  on('POST', '/api/v1/web/people', 'web', ({ body }) => {
+    const p = S.addPerson(cleanName(body.name, 'name'));
+    ha?.personAdded?.(p.id);
+    return { person: personOut(p) };
+  });
+
+  /**
+   * Everyone, with their devices: each phone (or tablet) once, with the Plenty apps on it, their versions and when
+   * each last synced. Apps from before 0.6 don't say which phone they're on, so each shows as its own device
+   * until it's updated.
+   */
+  const devicesOf = (person) => {
+    const groups = new Map();
+    for (const d of S.devices().filter((x) => x.person === person)) {
+      const k = d.grp ?? d.id;
+      if (!groups.has(k)) groups.set(k, { id: d.id, name: d.name, added: d.added, seen: d.seen, synced: d.synced, apps: [] });
+      const g = groups.get(k);
+      g.seen = Math.max(g.seen ?? 0, d.seen ?? 0) || null;
+      g.synced = Math.max(g.synced ?? 0, d.synced ?? 0) || null;
+      g.apps.push({ device: d.id, app: d.app, version: d.version, synced: d.synced, seen: d.seen, added: d.added });
+    }
+    return [...groups.values()];
+  };
+  on('GET', '/api/v1/web/users', 'web', () => {
+    const st = ha?.status?.() ?? { connected: false };
+    return {
+      users: S.people().map((p) => ({ ...personOut(p), added: p.added, devices: devicesOf(p.id), homeAssistant: st.connected ? ha.canUse(p.id) : null })),
+    };
+  });
+  /** Rename or remove a whole device (every Plenty app on it), by any of its apps' ids. */
+  on('PATCH', '/api/v1/web/devices/(dev_[A-Za-z0-9_-]{12})', 'web', ({ m, body }) => {
+    if (!S.device(m[1])) throw new HttpError(404, 'not-found', "That device isn't on this server.");
+    const name = cleanName(body.name, 'device name');
+    for (const d of S.sameDevice(m[1])) S.renameDevice(d.id, name);
+    return { ok: true };
+  });
+  on('DELETE', '/api/v1/web/devices/(dev_[A-Za-z0-9_-]{12})', 'web', ({ m, me }) => {
+    if (!S.device(m[1])) throw new HttpError(404, 'not-found', "That device isn't on this server.");
+    const all = S.sameDevice(m[1]);
+    for (const d of all) S.removeDevice(d.id);
+    S.note('device-removed', { device: m[1], apps: all.length, by: me.id });
+    return { ok: true, apps: all.length };
+  });
+
+  // ---- web: the household's own things (made here or by an admin; every admin can change them) ----
+  const ITEM_KINDS = {
+    calendars: { prefix: 'cal', make: (b, old) => ({ ...(old ?? {}), name: cleanName(b.name ?? old?.name, 'calendar name'), color: colorOf(b.color) ?? old?.color ?? '#3A8F5C', kind: 'household' }) },
+    notes: {
+      prefix: 'note',
+      make: (b, old) => {
+        const title = cleanName(b.title ?? b.name ?? old?.title, 'note title').replace(/[\\/:*?"<>|]/g, '-');
+        const text = String(b.text ?? old?.text ?? '');
+        if (text.length > 500_000) throw new HttpError(413, 'text', 'That note is too long.');
+        return { ...(old ?? {}), title, path: `Household/${title}.txt`, text, tags: Array.isArray(b.tags) ? b.tags.map(String).slice(0, 30) : old?.tags ?? [], household: true };
+      },
+    },
+    todo: { prefix: 'list', make: (b, old) => ({ ...(old ?? {}), kind: 'list', name: cleanName(b.name ?? old?.name, 'list name'), list: cleanName(b.name ?? old?.name, 'list name'), color: colorOf(b.color) ?? old?.color ?? null }) },
+    contacts: {
+      prefix: 'fam',
+      make: (b, old) => {
+        const strs = (v, max) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 10).map((x) => x.slice(0, max)) : null);
+        return { ...(old ?? {}), name: cleanName(b.name ?? old?.name, 'name'), phones: strs(b.phones, 40) ?? old?.phones ?? [], emails: strs(b.emails, 120) ?? old?.emails ?? [], notes: b.notes != null ? String(b.notes).slice(0, 5000) : old?.notes ?? '', family: true };
+      },
+    },
+  };
+  const colorOf = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toUpperCase() : null);
+  const kindOf = (coll) => {
+    const k = ITEM_KINDS[coll];
+    if (!k) throw new HttpError(404, 'not-found', 'The household can make calendars, notes, to-do lists and contacts.');
+    return k;
+  };
+  const shareIn = (share, dflt) => (share == null ? dflt : checkShare(share));
+  on('POST', '/api/v1/web/items/([a-z]+)', 'web', ({ m, body, me, dev }) => {
+    const k = kindOf(m[1]);
+    const data = k.make(body);
+    const id = `${k.prefix}_${b64u(randomBytes(9))}`;
+    const share = shareIn(body.share, 'household');
+    const rev = S.putRecord({ coll: m[1], id, owner: HOUSEHOLD, share, deleted: false, data, by: dev?.id ?? 'web' });
+    S.note('household-item', { coll: m[1], id, by: me.id });
+    return { id, rev, share, label: shareLabel(HOUSEHOLD, share) };
+  });
+  const itemOf = (coll, id) => {
+    const r = S.getRecord(coll, id);
+    if (!r || r.deleted || r.owner !== HOUSEHOLD) throw new HttpError(404, 'not-found', "That isn't one of the household's things.");
+    return r;
+  };
+  on('GET', '/api/v1/web/items/([a-z]+)/([A-Za-z0-9_.:-]{1,128})', 'web', ({ m }) => {
+    kindOf(m[1]);
+    const r = itemOf(m[1], m[2]);
+    return { id: r.id, share: r.share, label: shareLabel(r.owner, r.share), data: S.readData(r), updated: r.updated };
+  });
+  on('PATCH', '/api/v1/web/items/([a-z]+)/([A-Za-z0-9_.:-]{1,128})', 'web', ({ m, body, dev }) => {
+    const k = kindOf(m[1]);
+    const r = itemOf(m[1], m[2]);
+    const data = k.make(body, S.readData(r));
+    const share = shareIn(body.share, r.share);
+    const rev = S.putRecord({ coll: m[1], id: r.id, owner: HOUSEHOLD, share, deleted: false, data, by: dev?.id ?? 'web' });
+    return { ok: true, rev, share, label: shareLabel(HOUSEHOLD, share) };
+  });
+  on('DELETE', '/api/v1/web/items/([a-z]+)/([A-Za-z0-9_.:-]{1,128})', 'web', ({ m, dev }) => {
+    kindOf(m[1]);
+    const r = itemOf(m[1], m[2]);
+    let n = 0;
+    // a calendar takes its events with it; a list its to-dos
+    if (m[1] === 'calendars') {
+      for (const e of S.allVisible('*', 'events')) if (e.data?.calendar === r.id) {
+        S.putRecord({ coll: 'events', id: e.id, owner: e.owner, share: e.share, deleted: true, data: null, by: dev?.id ?? 'web' });
+        n++;
+      }
+    }
+    if (m[1] === 'todo') {
+      const d = S.readData(r);
+      for (const t of S.allVisible('*', 'todo')) if (t.id !== r.id && t.data?.kind !== 'list' && (t.data?.listId === r.id || (t.owner === HOUSEHOLD && t.data?.list === d.name))) {
+        S.putRecord({ coll: 'todo', id: t.id, owner: t.owner, share: t.share, deleted: true, data: null, by: dev?.id ?? 'web' });
+        n++;
+      }
+    }
+    S.putRecord({ coll: m[1], id: r.id, owner: HOUSEHOLD, share: r.share, deleted: true, data: null, by: dev?.id ?? 'web' });
+    return { ok: true, removed: n };
+  });
+  /** Who can be picked to share with, and the words for each choice (the same everywhere). */
+  on('GET', '/api/v1/web/shares', 'web', () => ({
+    people: S.people().map(personOut),
+    choices: [
+      { share: 'private', label: 'Only admins' },
+      { share: 'household:view', label: 'Everyone in the household (view only)' },
+      { share: 'household', label: 'Everyone in the household (can change)' },
+    ],
+  }));
   /** Rename someone, make them an admin (or not), or set their passphrase (for signing in to this page). */
   on('PATCH', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, body, me }) => {
     const p = S.person(m[1]);
@@ -453,6 +634,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     if (p.id === me.id) throw new HttpError(409, 'yourself', "You can't remove yourself. Ask another admin.");
     if (p.admin && S.admins().length <= 1) throw new HttpError(409, 'last-admin', 'Someone has to be an admin. Make someone else an admin first.');
     const did = S.removePerson(p.id);
+    ha?.personRemoved?.(p.id);
     S.note('person-removed', { person: p.id, by: me.id, ...did });
     return { ok: true, ...did };
   });
@@ -491,7 +673,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   on('GET', '/api/v1/maps/([^/]+)', 'phone-out', ({ m, res }) => maps.send(res, decodeURIComponent(m[1])).then(() => ({ $handled: true })));
   on('PUT', '/api/v1/maps/([^/]+)', 'phone-stream', ({ m, req, dev, query, sha }) => maps.receive(req, decodeURIComponent(m[1]), sha, { version: query.get('version'), by: dev.id }));
   /** A phone adds, changes or deletes an event in a Home Assistant calendar (where Home Assistant allows it). */
-  on('POST', '/api/v1/ha/calendar', 'phone', ({ body }) => ha.editCalendarEvent({ op: String(body.op ?? ''), calendar: String(body.calendar ?? ''), id: body.id, event: body.event }));
+  on('POST', '/api/v1/ha/calendar', 'phone', ({ body, dev }) => ha.editCalendarEvent({ op: String(body.op ?? ''), calendar: String(body.calendar ?? ''), id: body.id, event: body.event, person: dev.person }));
   on('POST', '/api/v1/links/refresh', 'phone', async ({ dev, body }) => {
     const row = S.getRecord('calendars', String(body.calendar ?? ''));
     if (!row || !S.canSee(dev.person, row.owner, row.share)) throw new HttpError(404, 'not-found', "That calendar isn't on the server.");
@@ -530,7 +712,11 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   // ---- web: Home Assistant ----
   on('GET', '/api/v1/web/ha', 'web', () => ha.status());
   on('PUT', '/api/v1/web/ha', 'web', ({ body }) => ha.connect({ url: body.url, token: body.token, auto: body.auto ?? true }));
-  on('PATCH', '/api/v1/web/ha', 'web', ({ body }) => ha.setLists({ lists: body.lists, auto: body.auto, calendars: body.calendars, calendarSync: body.calendarSync }));
+  on('PATCH', '/api/v1/web/ha', 'web', ({ body }) => {
+    if (body.access) ha.setAccess(body.access);
+    if (body.lists || body.auto != null || body.calendars || body.calendarSync != null) return ha.setLists({ lists: body.lists, auto: body.auto, calendars: body.calendars, calendarSync: body.calendarSync });
+    return ha.status();
+  });
   on('POST', '/api/v1/web/ha/sync', 'web', async () => ({ result: await ha.cycle(), status: ha.status() }));
   on('DELETE', '/api/v1/web/ha', 'web', () => {
     ha.disconnect();
@@ -542,7 +728,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const name = cleanName(body.name, 'calendar name');
     await links.fetchIcs(body.url); // check it works before saving
     const id = `cal_${b64u(randomBytes(9))}`;
-    const owner = S.people().find((p) => p.admin)?.id ?? S.people()[0]?.id;
+    const owner = HOUSEHOLD;
     const color = typeof body.color === 'string' && /^#[0-9a-f]{6}$/i.test(body.color) ? body.color : '#F2B53A';
     const refresh = ['hourly', 'daily', 'weekly'].includes(body.refresh) ? body.refresh : 'daily';
     S.putRecord({ coll: 'calendars', id, owner, share: 'household:view', deleted: false, data: { name, color, kind: 'link', url: String(body.url).trim(), refresh }, by: 'web' });
@@ -604,7 +790,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   on('GET', '/api/v1/web/list/([a-z]+)', 'web', ({ m }) => {
     const coll = m[1];
     if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
-    const names = Object.fromEntries(S.people().map((p) => [p.id, p.name]));
+    const n = names();
     const label = (d) => String(d.name ?? d.title ?? d.path ?? d.list ?? d.number ?? '').slice(0, 120);
     const items = S.allVisible('*', coll).map((r) => {
       const s = parseShare(r.share);
@@ -616,8 +802,11 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
         kind: r.data.kind ?? null,
         refresh: r.data.kind === 'link' ? (r.data.refresh ?? 'daily') : undefined,
         locked: !!r.data.locked,
-        owner: names[r.owner] ?? 'Someone',
-        share: s.kind === 'household' ? 'Whole household' : s.kind === 'people' ? s.people.map((p) => names[p] ?? 'someone').join(', ') : 'Only them',
+        owner: ownerName(r.owner, n),
+        ownerId: r.owner,
+        household: r.owner === HOUSEHOLD,
+        share: shareLabel(r.owner, r.share, n),
+        shareRaw: r.share,
         view: s.view,
         updated: r.updated,
       };
