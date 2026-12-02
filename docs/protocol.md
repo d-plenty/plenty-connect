@@ -142,6 +142,8 @@ The words for a share are the same everywhere: "Only Declan" (the owner; "Only a
 | `places` | `{ list, name, lat, lon, note, color }` |
 | `tracks` | `{ name, file: <hash of .gpx>, length, start }` |
 | `settings` | `{ app, values: {...} }` |
+| `alarms` | an alarm `{ kind: "alarm", hour, minute, days: [1-7, Monday first], label, on, sound, vibrate, snooze }`, a saved timer `{ kind: "timer", label, seconds }` or a world clock `{ kind: "city", zone, name, order }` |
+| `recordings` | `{ name, file: <hash of the audio>, ext, seconds, made: <ms>, size, starred, note }` |
 
 ## Done by the server
 

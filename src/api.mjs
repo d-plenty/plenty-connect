@@ -831,7 +831,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const person = query.get('person') || '*';
     if (person !== '*' && !S.person(person)) throw new HttpError(404, 'not-found', "That person isn't on this server.");
     const rows = S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person);
-    const out = toDownload(coll, rows);
+    const out = toDownload(coll, rows, (h) => S.getFile(h));
     return { $file: out.bytes, type: out.type, name: `plenty-${coll}-${new Date(now()).toISOString().slice(0, 10)}.${out.ext}` };
   });
 

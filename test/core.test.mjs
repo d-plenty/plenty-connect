@@ -152,6 +152,24 @@ test('downloads: contacts as vCard, todo as CSV, notes as a zip', async () => {
   assert.ok(z.buf.includes(Buffer.from('Family/Christmas plans.md')));
 });
 
+test('clock alarms and voice recordings sync, and recordings download as a zip of the audio', async () => {
+  const audio = Buffer.from('fake m4a audio bytes for a test recording');
+  const up = await declan.call('PUT', '/api/v1/files', null, { raw: audio, type: 'audio/mp4' });
+  assert.equal(up.status, 200);
+  const put = await declan.call('POST', '/api/v1/sync', { lastWins: true, changes: [
+    { c: 'alarms', id: 'a1', data: { kind: 'alarm', hour: 5, minute: 30, days: [1, 2, 3, 4, 5], label: 'Work', on: true } },
+    { c: 'recordings', id: 'r1', data: { name: 'Kitchen ideas', file: up.json.hash, ext: 'm4a', seconds: 42, made: 1 } },
+  ] });
+  assert.ok(put.json.results.every((r) => r.ok), JSON.stringify(put.json));
+  const back = await declan.call('GET', '/api/v1/sync?c=alarms,recordings&since=0');
+  assert.deepEqual(back.json.changes.map((c) => c.id).sort(), ['a1', 'r1']);
+  const z = await web('GET', '/api/v1/web/download/recordings');
+  assert.equal(z.buf.readUInt32LE(0), 0x04034b50);
+  assert.ok(z.buf.includes(Buffer.from('Kitchen ideas.m4a')));
+  assert.ok(z.buf.includes(audio), 'the audio is in the zip');
+  assert.ok(z.buf.includes(Buffer.from('recordings.json')));
+});
+
 test('a removed phone is told so', async () => {
   assert.equal((await web('DELETE', `/api/v1/web/phones/${jess.id}`)).status, 200);
   const r = await jess.call('GET', '/api/v1/hello');

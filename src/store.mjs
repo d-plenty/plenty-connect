@@ -29,6 +29,8 @@ export const COLLECTIONS = {
   places: 'Saved places and lists',
   tracks: 'Tracks',
   settings: 'Settings and colours',
+  alarms: 'Alarms, timers and world clocks',
+  recordings: 'Voice recordings',
 };
 /**
  * How a record is shared: 'private' (only its owner), 'household' (everyone on the server) or
