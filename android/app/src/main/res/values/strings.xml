@@ -144,6 +144,27 @@
     <string name="cn_download_desc">Everyone\'s data, or one person\'s, as files your other apps can open.</string>
     <string name="cn_download_everyone">Everyone</string>
     <string name="cn_download_saved">Saved</string>
+    <string name="cn_download_whose">Whose</string>
+    <string name="cn_download_theirs">Download their data</string>
+    <string name="cn_remove_person">Take off the server</string>
+    <string name="cn_remove_person_info">Their phones stop syncing, and everything they own goes from the server and from other phones. Their own phones keep their copy.</string>
+    <string name="cn_remove_person_sure">Take %1$s off the server? Their phones stop syncing, and everything they own goes from the server and from other phones (their own phones keep their copy). Download their data first if you want it.</string>
+    <string name="cn_link_count">%1$d events · checked %2$s</string>
+    <string name="cn_link_check">Check now</string>
+    <string name="cn_link_often">Check for changes</string>
+    <string name="cn_hourly">Every hour</string>
+    <string name="cn_daily">Every day</string>
+    <string name="cn_weekly">Every week</string>
+    <string name="cn_link_remove">Remove this link</string>
+    <string name="cn_link_remove_sure">Remove %1$s? It goes from every phone.</string>
+    <string name="cn_restore">Put back</string>
+    <string name="cn_restore_info">Tap a backup to put the server back to that night.</string>
+    <string name="cn_restore_sure">Put back the backup from %1$s? Everything on the server goes back to how it was then: changes since are set aside (not deleted), and phones added since will need adding again. The server restarts to do it, which takes a few seconds.</string>
+    <string name="cn_restoring">The server is restarting with that backup. It\'s back in a few seconds.</string>
+    <string name="cn_map_add">Add a map file</string>
+    <string name="cn_map_add_info">A region file (.mwm) from Plenty Maps or CoMaps, sent at home. Phones in the household can then get it from the server.</string>
+    <string name="cn_map_not_map">That isn\'t a map region file. Pick one with a name like Australia_Queensland.mwm.</string>
+    <string name="cn_map_sending">Sending %1$s…</string>
 
     <string name="cn_your_pass">Your passphrase</string>
     <string name="cn_your_pass_info">For signing in to the web page with your name. Changing it signs you out of every browser.</string>

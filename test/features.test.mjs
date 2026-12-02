@@ -358,3 +358,79 @@ test('maps: a region streams up (checksum checked) and back down', async () => {
   assert.equal((await me.call('GET', '/api/v1/maps/..%2F..%2Fkeys.json')).status, 400, 'no paths outside the maps folder');
   assert.equal(readdirSync(join(dir, 'tmp')).filter((f) => f.startsWith('map-')).length, 0, 'no half files left behind');
 });
+
+test('people: an admin can take someone off, with their phones and what they own', async () => {
+  const p = (await web('POST', '/api/v1/web/people', { name: 'Visitor' })).json.person;
+  const inv = await web('POST', '/api/v1/web/invite', { person: p.id });
+  const them = phone();
+  them.id = (await req('POST', '/api/v1/join', { body: { code: inv.json.code, device: { name: 'Their phone', pub: them.pub, app: 'notes', version: '0.1.0' } } })).json.deviceId;
+  await them.call('POST', '/api/v1/sync', { changes: [{ c: 'notes', id: 'v1', share: 'household', data: { path: 'Mine.md', text: 'hello' } }] });
+  let seen = (await me.call('GET', '/api/v1/sync?c=notes&since=0')).json.changes;
+  assert.ok(seen.some((c) => c.id.endsWith('v1') && !c.deleted));
+  const people = (await web('GET', '/api/v1/web/overview')).json.people;
+  const self = people.find((x) => x.name === 'Declan');
+  assert.equal((await web('DELETE', `/api/v1/web/people/${self.id}`)).status, 409, "can't remove yourself");
+  const r = await web('DELETE', `/api/v1/web/people/${p.id}`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.phones, 1);
+  assert.equal((await them.call('GET', '/api/v1/hello')).status, 401, 'their phone is off the server');
+  seen = (await me.call('GET', '/api/v1/sync?c=notes&since=0')).json.changes;
+  assert.ok(seen.filter((c) => c.id.endsWith('v1')).every((c) => c.deleted), 'what they owned is gone from other phones');
+  assert.ok(!(await web('GET', '/api/v1/web/overview')).json.people.some((x) => x.id === p.id));
+});
+
+test('calendar links: can be renamed, checked now and removed (with their events)', async () => {
+  const items = (await web('GET', '/api/v1/web/list/calendars')).json.items.filter((c) => c.kind === 'link');
+  const id = items[0].id;
+  assert.equal((await web('PATCH', `/api/v1/web/links/${id}`, { refresh: 'yearly' })).status, 400);
+  assert.equal((await web('PATCH', `/api/v1/web/links/${id}`, { name: 'School', refresh: 'hourly' })).status, 200);
+  const now = await web('POST', `/api/v1/web/links/${id}/refresh`);
+  assert.equal(now.json.ok, true);
+  const del = await web('DELETE', `/api/v1/web/links/${id}`);
+  assert.equal(del.status, 200);
+  assert.equal(del.json.events, 2);
+  const got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  assert.ok(got.find((c) => c.id.endsWith(id)).deleted);
+  assert.ok(!got.some((c) => c.c === 'events' && !c.deleted && c.data.calendar === id));
+  assert.equal((await web('DELETE', `/api/v1/web/links/${id}`)).status, 404);
+});
+
+test('maps: a region can be added from the web page too', async () => {
+  const bytes = randomBytes(50_000);
+  const r = await req('PUT', '/api/v1/web/maps/Australia_Victoria.mwm', { raw: bytes, headers: { Cookie: cookie, 'Content-Type': 'application/octet-stream' } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok((await web('GET', '/api/v1/web/maps')).json.regions.some((x) => x.name === 'Australia_Victoria.mwm'));
+  assert.equal((await req('PUT', '/api/v1/web/maps/x.mwm', { raw: bytes })).status, 401, 'signed in only');
+  assert.equal((await req('PUT', '/api/v1/web/maps/..%2Fkeys.json', { raw: bytes, headers: { Cookie: cookie } })).status, 400);
+});
+
+test('backups: putting one back from the web page restarts the server into it', async () => {
+  const d2 = mkdtempSync(join(tmpdir(), 'pcr-'));
+  let restarted = 0;
+  const open = () => makeServer({ dataDir: d2, env: { PLENTY_SETUP_CODE: 'ABCD-EFGH-IJKL' }, log: () => {}, now: () => clock, timers: false, restart: () => restarted++ });
+  let a = open();
+  await new Promise((r) => a.server.listen(0, '127.0.0.1', r));
+  const b2 = `http://127.0.0.1:${a.server.address().port}`;
+  const call = async (method, path, body, ck) => {
+    const r = await fetch(b2 + path, { method, headers: { 'Content-Type': 'application/json', ...(ck ? { Cookie: ck } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    return { status: r.status, json: await r.json().catch(() => null), cookie: r.headers.get('set-cookie')?.split(';')[0] };
+  };
+  await call('POST', '/api/v1/setup', { setupCode: 'abcd efgh ijkl', houseName: 'Home', yourName: 'Declan', passphrase: 'bin night kettle reef' });
+  const ck = (await call('POST', '/api/v1/web/login', { name: 'Declan', passphrase: 'bin night kettle reef' })).cookie;
+  const date = a.backups.backUp();
+  await call('POST', '/api/v1/web/people', { name: 'After the backup' }, ck);
+  assert.equal((await call('POST', '/api/v1/web/backups/restore', { date }, ck)).status, 400, 'has to be confirmed');
+  assert.equal((await call('POST', '/api/v1/web/backups/restore', { date: '2001-01-01', confirm: '2001-01-01' }, ck)).status, 404);
+  const r = await call('POST', '/api/v1/web/backups/restore', { date, confirm: date }, ck);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  await new Promise((res) => setTimeout(res, 400));
+  assert.equal(restarted, 1);
+  a.server.close();
+  a.store.close();
+  a = open(); // what Docker does
+  assert.ok(!a.store.people().some((p) => p.name === 'After the backup'), 'back to how it was');
+  assert.ok(readdirSync(d2).some((f) => f.startsWith('before-restore-')), 'what was there is kept aside');
+  assert.ok(!existsSync(join(d2, 'restore-pending.json')), 'only once');
+  a.store.close();
+  rmSync(d2, { recursive: true, force: true });
+});

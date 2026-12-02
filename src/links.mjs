@@ -214,5 +214,9 @@ export function makeLinks(S, { now = () => Date.now(), log = () => {}, fetchFn =
       if (now() - last >= every) await refresh(c.id);
     }
   }
-  return { refresh, tick, status: () => state, fetchIcs };
+  function forget(calId) {
+    delete state[calId];
+    S.meta.set('links', state);
+  }
+  return { refresh, tick, status: () => state, fetchIcs, forget };
 }

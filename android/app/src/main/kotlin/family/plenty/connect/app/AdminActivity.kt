@@ -35,6 +35,11 @@ class AdminActivity : ConnectBaseActivity() {
     private val loading = HashSet<String>()
     private val problems = HashMap<String, String>()
     private var pendingDownload: ByteArray? = null
+    /** Whose data Download gets: a person's id, or null for everyone. */
+    private var downloadWho: String? = null
+    private var whoPicked = false
+
+    private val pickMap = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) uploadMap(uri) }
 
     private val saveFile = registerForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { uri ->
         val bytes = pendingDownload
@@ -114,10 +119,16 @@ class AdminActivity : ConnectBaseActivity() {
         id.startsWith(PHONE) -> phone(id.removePrefix(PHONE))
         id == HA -> ha()
         id == LINKS -> links()
+        id.startsWith(LINK) -> link(id.removePrefix(LINK))
         id == BACKUPS -> backups()
         id == MAPS -> maps()
         id == ADDRESSES -> addresses()
-        id == DOWNLOAD -> download()
+        id == DOWNLOAD -> download(id)
+        id.startsWith("$DOWNLOAD:") -> {
+            if (!whoPicked) downloadWho = id.removePrefix("$DOWNLOAD:")
+            whoPicked = true
+            download(id)
+        }
         else -> null
     }
 
@@ -211,6 +222,16 @@ class AdminActivity : ConnectBaseActivity() {
                     }
                 },
                 SettingsRow.Action(s(R.string.cn_add_phone_for, name), s(R.string.cn_add_phone_info)) { addPhone(id) },
+                SettingsRow.Action(s(R.string.cn_download_theirs), icon = org.fossify.commons.R.drawable.plenty_ic_data) { a ->
+                    PlentySettingsScreen.open(a, AdminActivity::class.java, "$DOWNLOAD:$id")
+                },
+            )),
+            SettingsSection(null, listOf(
+                SettingsRow.Action(s(R.string.cn_remove_person), s(R.string.cn_remove_person_info), danger = true, visible = { !isMe }) { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_remove_person), s(R.string.cn_remove_person_sure, name), s(R.string.cn_remove_person), {
+                        change("DELETE", "/api/v1/web/people/$id") { finishPage() }
+                    }, s(org.fossify.commons.R.string.cancel))
+                },
             )),
             SettingsSection(s(R.string.cn_their_phones), o.list("phones").filter { it.str("person") == id }.map { d ->
                 SettingsRow.Page(d.str("name") ?: "?", org.fossify.commons.R.drawable.plenty_ic_call, PHONE + (d.str("id") ?: ""), summary = { ago(d.long("seen")) })
@@ -363,7 +384,8 @@ class AdminActivity : ConnectBaseActivity() {
         val sections = if (l == null) waiting(LINKS_LIST) else listOf(
             SettingsSection(null, l.list("items").filter { it.str("kind") == "link" }.map { c ->
                 val state = st.obj("status").obj(c.str("id") ?: "")
-                SettingsRow.Note((c.str("label") ?: "?") + " · " + (state.str("error") ?: "${state.int("count") ?: 0} · ${ago(state.long("at"))}"))
+                SettingsRow.Page(c.str("label") ?: "?", org.fossify.commons.R.drawable.plenty_ic_globe, LINK + (c.str("id") ?: ""),
+                    summary = { state.str("error") ?: s(R.string.cn_link_count, state.int("count") ?: 0, ago(state.long("at"))) })
             }.ifEmpty { listOf(SettingsRow.Note("—")) }),
             SettingsSection(null, listOf(
                 SettingsRow.Action(s(R.string.cn_link_add), icon = org.fossify.commons.R.drawable.plenty_ic_globe) { a ->
@@ -376,6 +398,42 @@ class AdminActivity : ConnectBaseActivity() {
             )),
         )
         return SettingsPage(LINKS, s(R.string.cn_links), org.fossify.commons.R.drawable.plenty_ic_globe, s(R.string.cn_links_desc), sections)
+    }
+
+    private fun link(id: String): SettingsPage {
+        val l = get(LINKS_LIST)
+        val st = get(LINKS_PATH)
+        val c = l.list("items").firstOrNull { it.str("id") == id }
+        val name = c.str("label") ?: "?"
+        val state = st.obj("status").obj(id)
+        val reload = listOf(LINKS_LIST, LINKS_PATH)
+        val sections = if (l == null) waiting(LINKS_LIST) else if (c == null) listOf(SettingsSection(null, listOf(SettingsRow.Note("—")))) else listOf(
+            SettingsSection(null, listOf(
+                SettingsRow.Note(state.str("error")?.let { s(R.string.cn_failed, it) } ?: s(R.string.cn_link_count, state.int("count") ?: 0, ago(state.long("at")))),
+                SettingsRow.Action(s(R.string.cn_link_check), icon = org.fossify.commons.R.drawable.plenty_ic_sync) {
+                    change("POST", "$LINKS_PATH/$id/refresh", reload = reload)
+                },
+                SettingsRow.Choice(
+                    title = s(R.string.cn_link_often),
+                    options = { listOf("hourly" to s(R.string.cn_hourly), "daily" to s(R.string.cn_daily), "weekly" to s(R.string.cn_weekly)) },
+                    get = { c.str("refresh") ?: "daily" },
+                    set = { v -> change("PATCH", "$LINKS_PATH/$id", Api.obj("refresh" to v), reload = reload) },
+                ),
+                SettingsRow.Action(s(R.string.cn_rename), value = { name }) { a ->
+                    PlentyDialogs.ask(a, s(R.string.cn_rename), s(R.string.cn_link_name_hint), initial = name) { n ->
+                        change("PATCH", "$LINKS_PATH/$id", Api.obj("name" to n), reload = reload)
+                    }
+                },
+            )),
+            SettingsSection(null, listOf(
+                SettingsRow.Action(s(R.string.cn_link_remove), danger = true) { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_link_remove), s(R.string.cn_link_remove_sure, name), s(R.string.cn_link_remove), {
+                        change("DELETE", "$LINKS_PATH/$id", reload = reload) { finishPage() }
+                    }, s(org.fossify.commons.R.string.cancel))
+                },
+            )),
+        )
+        return SettingsPage(LINK + id, name, org.fossify.commons.R.drawable.plenty_ic_globe, s(R.string.cn_links_desc), sections)
     }
 
     // ---- backups
@@ -395,7 +453,14 @@ class AdminActivity : ConnectBaseActivity() {
                 ),
             )),
             SettingsSection(s(R.string.cn_server_backups), b.list("server").map { x ->
-                SettingsRow.Note((x.str("date") ?: "?") + " · " + Formatter.formatShortFileSize(this, x.long("size") ?: 0))
+                val date = x.str("date") ?: "?"
+                SettingsRow.Action(date, s(R.string.cn_restore_info), value = { Formatter.formatShortFileSize(this, x.long("size") ?: 0) }) { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_restore), s(R.string.cn_restore_sure, date), s(R.string.cn_restore), {
+                        change("POST", "$BACKUPS_PATH/restore", Api.obj("date" to date, "confirm" to date), reload = listOf(BACKUPS_PATH)) {
+                            PlentyDialogs.show(this, s(R.string.cn_restore), s(R.string.cn_restoring), s(org.fossify.commons.R.string.ok), {})
+                        }
+                    }, s(org.fossify.commons.R.string.cancel))
+                }
             }.ifEmpty { listOf(SettingsRow.Note("—")) }),
             SettingsSection(s(R.string.cn_phone_backups), b.list("phones").map { x ->
                 SettingsRow.Note((x.str("phone") ?: "?") + " · " + (x.str("app") ?: "") + " · " + date(x.long("made")) + " · " + Formatter.formatShortFileSize(this, x.long("size") ?: 0))
@@ -423,6 +488,15 @@ class AdminActivity : ConnectBaseActivity() {
                     }, s(org.fossify.commons.R.string.cancel))
                 }
             }.ifEmpty { listOf(SettingsRow.Note("—")) }),
+            SettingsSection(null, listOf(
+                SettingsRow.Action(s(R.string.cn_map_add), s(R.string.cn_map_add_info), icon = org.fossify.commons.R.drawable.plenty_ic_globe) {
+                    try {
+                        pickMap.launch(arrayOf("application/octet-stream", "*/*"))
+                    } catch (_: Exception) {
+                        toast(s(R.string.cn_failed, "?"))
+                    }
+                },
+            )),
         )
         return SettingsPage(MAPS, s(R.string.cn_maps), org.fossify.commons.R.drawable.plenty_ic_globe, s(R.string.cn_maps_desc), sections)
     }
@@ -447,24 +521,77 @@ class AdminActivity : ConnectBaseActivity() {
         return SettingsPage(ADDRESSES, s(R.string.cn_addresses), org.fossify.commons.R.drawable.plenty_ic_sync, s(R.string.cn_addresses_desc), sections)
     }
 
+    /** Sends a map region file (.mwm) to the server, streamed, checked by its sha256. */
+    private fun uploadMap(uri: android.net.Uri) {
+        val name = try {
+            contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        } catch (_: Exception) {
+            null
+        }.orEmpty().substringAfterLast('/')
+        if (!Regex("^[A-Za-z0-9_.-]+\\.mwm$").matches(name)) {
+            PlentyDialogs.show(this, s(R.string.cn_map_add), s(R.string.cn_map_not_map), s(org.fossify.commons.R.string.ok), {})
+            return
+        }
+        toast(s(R.string.cn_map_sending, name))
+        ensureBackgroundThread {
+            val problem = try {
+                // read once for the checksum, then again to send
+                val md = java.security.MessageDigest.getInstance("SHA-256")
+                var size = 0L
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        md.update(buf, 0, n)
+                        size += n
+                    }
+                }
+                val sha = android.util.Base64.encodeToString(md.digest(), android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
+                Api.client(this).uploadStream("$MAPS_PATH/" + android.net.Uri.encode(name), size, sha) { contentResolver.openInputStream(uri)!! }
+                null
+            } catch (e: Exception) {
+                e.message ?: "?"
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (problem != null) PlentyDialogs.show(this, s(R.string.cn_map_add), s(R.string.cn_failed, problem), s(org.fossify.commons.R.string.ok), {})
+                else toast(s(R.string.cn_done))
+                data.remove(MAPS_PATH)
+                screen.draw()
+            }
+        }
+    }
+
     // ---- downloads
-    private fun download(): SettingsPage {
+    private fun download(pageId: String): SettingsPage {
         val o = get(OVERVIEW)
         val sections = if (o == null) waiting(OVERVIEW) else {
             val counts = o.obj("counts")
-            listOf(SettingsSection(null, (o.obj("collections")?.entries ?: emptySet()).map { (coll, label) ->
-                val name = (label as? kotlinx.serialization.json.JsonPrimitive)?.content ?: coll
-                SettingsRow.Action(name, value = { (counts.int(coll) ?: 0).toString() }) { downloadOne(coll) }
-            }))
+            val people = o.list("people")
+            listOf(
+                SettingsSection(null, listOf(
+                    SettingsRow.Choice(
+                        title = s(R.string.cn_download_whose),
+                        options = { listOf<Pair<String?, String>>(null to s(R.string.cn_download_everyone)) + people.map { it.str("id") to (it.str("name") ?: "?") } },
+                        get = { downloadWho },
+                        set = { downloadWho = it },
+                    ),
+                )),
+                SettingsSection(null, (o.obj("collections")?.entries ?: emptySet()).map { (coll, label) ->
+                    val name = (label as? kotlinx.serialization.json.JsonPrimitive)?.content ?: coll
+                    SettingsRow.Action(name, value = { if (downloadWho == null) (counts.int(coll) ?: 0).toString() else null }) { downloadOne(coll) }
+                }),
+            )
         }
-        return SettingsPage(DOWNLOAD, s(R.string.cn_download), org.fossify.commons.R.drawable.plenty_ic_data, s(R.string.cn_download_desc), sections)
+        return SettingsPage(pageId, s(R.string.cn_download), org.fossify.commons.R.drawable.plenty_ic_data, s(R.string.cn_download_desc), sections)
     }
 
     private fun downloadOne(coll: String) {
         toast(s(R.string.cn_loading))
         ensureBackgroundThread {
             val bytes = try {
-                Api.client(this).download("/api/v1/web/download/$coll")
+                Api.client(this).download("/api/v1/web/download/$coll" + (downloadWho?.let { "?person=" + android.net.Uri.encode(it) } ?: ""))
             } catch (e: Exception) {
                 runOnUiThread { toast(s(R.string.cn_failed, e.message ?: "?")) }
                 null
@@ -496,6 +623,7 @@ class AdminActivity : ConnectBaseActivity() {
         const val PHONE = "phone:"
         const val HA = "ha"
         const val LINKS = "links"
+        const val LINK = "link:"
         const val BACKUPS = "backups"
         const val MAPS = "maps"
         const val ADDRESSES = "addresses"
