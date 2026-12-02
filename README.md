@@ -35,10 +35,12 @@ Run Plenty Connect at home, on any NAS, mini PC or old laptop with Docker, and e
 ## What it does
 
 - **Every app**: Contacts, call history, texts, calendars, notes, to-do lists and maps.
-- **Join with a QR code**: Point a Plenty app at the QR code on the server's web page. Each phone signs every request with its own key.
+- **Join once for the whole phone**: Scan the QR code in any Plenty app and tick the other Plenty apps on the phone: they all join. An app installed later says Welcome back and joins with a tap. Each app signs every request with its own key.
+- **People and devices**: Each person with each of their phones and tablets once, the Plenty apps on it, their versions and when each last synced.
+- **The household's things**: Calendars (with a colour each person can change), notes, to-do lists and family contacts made on the server: every admin can change them, and everyone else gets what the share says.
 - **Encrypted**: Data is encrypted on the server's disk, and the link between phone and server is encrypted too, even at home.
 - **Home and away**: Phones try the home address first, then the away address (Cloudflare Tunnel, a reverse proxy or Tailscale).
-- **Share in the household**: Keep things to yourself, share with everyone, or with picked people.
+- **Share in the household**: Keep things to yourself, share with everyone (view only or can change), or with picked people. Taking a share away takes it off their phones.
 - **The Plenty Connect app**: Join once and every Plenty app on the phone joins with it. Admins run the whole server from their phone, and sign in to the web page by scanning its code.
 - **Everyone their own passphrase**: Each person has their own. Admins (you pick them) open the web page; everyone else just syncs.
 - **Home Assistant**: Household to-do lists in step with Home Assistant, both ways, and Home Assistant's calendars in Plenty Calendar (two-way where Home Assistant can change them).
