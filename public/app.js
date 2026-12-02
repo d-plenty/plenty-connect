@@ -569,7 +569,7 @@ async function haTab() {
         })),
       lists.length ? lists : h('p', { class: 'empty' }, 'Home Assistant has no to-do lists.')), { sub: 'Lists that are on are shared with the whole household in Plenty To Do.' }),
     card('Calendars', h('div', {},
-      h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'ha-cal' }, 'Show Home Assistant calendars'), h('span', { class: 'muted' }, 'In Plenty Calendar for everyone in the household, view-only')),
+      h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'ha-cal' }, 'Show Home Assistant calendars'), h('span', { class: 'muted' }, 'In Plenty Calendar for everyone in the household. Two-way where Home Assistant allows it')),
         switchBtn('ha-cal', st.calendarSync, async () => {
           await api('PATCH', '/api/v1/web/ha', { calendarSync: !st.calendarSync });
           if (!st.calendarSync) await api('POST', '/api/v1/web/ha/sync');
@@ -581,7 +581,7 @@ async function haTab() {
           await api('PATCH', '/api/v1/web/ha', { calendars: { [c.entity]: !c.on } });
           route();
         }))) : [h('p', { class: 'empty' }, 'No calendars yet: press Sync now.')]) : [])),
-      { sub: 'A month back to a year ahead, read every minute. Change these events in Home Assistant (or the calendar it comes from). Notes don\'t sync with Home Assistant: it has no notes.' }),
+      { sub: 'A month back to a year ahead, read every minute. Calendars Home Assistant can change (Local Calendar, CalDAV) can be changed from Plenty Calendar too; the ones it can only read (holidays, Google and others) stay view-only. Notes don\'t sync with Home Assistant: it has no notes.' }),
   ];
 }
 
