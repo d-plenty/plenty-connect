@@ -6,6 +6,7 @@ import { readFileSync, existsSync, statSync } from 'node:fs';
 import { join, extname, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
+import { restorePending, askRestore } from './restore.mjs';
 import { makeApi, VERSION } from './api.mjs';
 import { HttpError } from './auth.mjs';
 import { makeHA } from './ha.mjs';
@@ -30,14 +31,20 @@ const SECURITY = {
 /** Over https (directly or behind a proxy that says so), browsers are told to stay on https. */
 const hsts = (req) => (req?.socket?.encrypted || /^https$/i.test(String(req?.headers?.['x-forwarded-proto'] ?? '')) ? { 'Strict-Transport-Security': 'max-age=31536000' } : {});
 
-export function makeServer({ dataDir, env = process.env, now = () => Date.now(), log = (...a) => console.error(...a), fetchFn = fetch, timers = true } = {}) {
+export function makeServer({ dataDir, env = process.env, now = () => Date.now(), log = (...a) => console.error(...a), fetchFn = fetch, timers = true, restart = () => {} } = {}) {
+  // a backup asked for from the web page or the app goes back before the database opens
+  restorePending(dataDir, log);
   const S = openStore(dataDir, { env, now });
   S.migratePassphrase();
   const ha = makeHA(S, { now, log, fetchFn });
   const links = makeLinks(S, { now, log, fetchFn });
   const backups = makeBackups(S, { now, log });
   const maps = makeMaps(S, { now });
-  const handle = makeApi(S, { now, log, ha, links, backups, maps, trustProxy: /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '')) });
+  const restoreLater = (date) => {
+    askRestore(dataDir, date);
+    setTimeout(restart, 300);
+  };
+  const handle = makeApi(S, { now, log, ha, links, backups, maps, restoreLater, trustProxy: /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '')) });
   // PLENTY_REQUIRE_ENCRYPTION=1: phones must use the encrypted link for everything (every app since 0.2.0 does).
   const requireEncryption = /^(1|true|yes)$/i.test(String(env.PLENTY_REQUIRE_ENCRYPTION ?? ''));
   if (!S.house()) log(`plenty-connect: not set up yet. Open the web page and use this setup code: ${S.setupCode()}`);
@@ -161,15 +168,18 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
 if (process.argv[1] && fileURLToPath(import.meta.url) === normalize(process.argv[1])) {
   const port = Number(process.env.PORT ?? 8787);
   const dataDir = process.env.DATA_DIR ?? '/data';
-  const { server, store } = makeServer({ dataDir });
+  // restart: to put a backup back. Docker (restart: unless-stopped) starts it again straight away.
+  let stop = () => process.exit(0);
+  const { server, store } = makeServer({ dataDir, restart: () => stop(75) });
   server.listen(port, () => console.error(`Plenty Connect ${VERSION} on port ${port}, data in ${dataDir}`));
-  const stop = () => {
+  stop = (code = 0) => {
     server.close(() => {
       store.close();
-      process.exit(0);
+      process.exit(code);
     });
-    setTimeout(() => process.exit(0), 5000).unref();
+    server.closeAllConnections?.();
+    setTimeout(() => process.exit(code), 5000).unref();
   };
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
+  process.on('SIGTERM', () => stop(0));
+  process.on('SIGINT', () => stop(0));
 }

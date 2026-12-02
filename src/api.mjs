@@ -28,7 +28,7 @@ const cleanName = (n, what = 'name') => {
   return s;
 };
 
-export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, trustProxy = false } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   const fails = new Map(); // ip -> { n, until }
 
@@ -446,6 +446,17 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { ok: true, person: personOut(S.person(p.id)) };
   });
 
+  /** Take someone off the server, with their phones and everything they own (download it first if wanted). */
+  on('DELETE', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, me }) => {
+    const p = S.person(m[1]);
+    if (!p) throw new HttpError(404, 'not-found', "That person isn't on this server.");
+    if (p.id === me.id) throw new HttpError(409, 'yourself', "You can't remove yourself. Ask another admin.");
+    if (p.admin && S.admins().length <= 1) throw new HttpError(409, 'last-admin', 'Someone has to be an admin. Make someone else an admin first.');
+    const did = S.removePerson(p.id);
+    S.note('person-removed', { person: p.id, by: me.id, ...did });
+    return { ok: true, ...did };
+  });
+
   /** Your own passphrase. Signs you out everywhere. (On a phone, an admin's phone proves it's them instead.) */
   on('POST', '/api/v1/web/passphrase', 'web', ({ body, me, dev }) => {
     if (!dev && !checkPassphrase(body.current, S.passOf(me.id) ?? DUMMY_HASH)) throw new HttpError(401, 'passphrase', "Your current passphrase isn't right.");
@@ -493,6 +504,19 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { server: backups.list(), keepMonths: S.house().backups?.keepMonths ?? 3, last: S.house().backups?.last ?? null, choices: KEEP_CHOICES, phones: S.phoneBackups().map((b) => ({ ...b, phone: names[b.device] ?? 'A removed phone' })) };
   });
   on('POST', '/api/v1/web/backups', 'web', () => ({ date: backups.backUp() }));
+  /**
+   * Put a server backup back: everything goes back to how it was that night (what's there now is kept aside in
+   * before-restore-<time>). The server restarts to do it, so phones and this page reconnect a moment later.
+   */
+  on('POST', '/api/v1/web/backups/restore', 'web', ({ body, me }) => {
+    const date = String(body.date ?? '');
+    if (!backups.list().some((b) => b.date === date)) throw new HttpError(404, 'not-found', "There's no backup from that day.");
+    if (body.confirm !== date) throw new HttpError(400, 'confirm', 'Say the same date in "confirm" to put it back.');
+    if (!restoreLater) throw new HttpError(501, 'restore', 'This server can\'t restart itself. Stop it and run: node scripts/restore.mjs ' + date);
+    S.note('restore-asked', { date, by: me.id });
+    restoreLater(date);
+    return { ok: true, restarting: true };
+  });
   on('PUT', '/api/v1/web/backups', 'web', ({ body }) => {
     const months = Number(body.keepMonths);
     if (!KEEP_CHOICES.includes(months)) throw new HttpError(400, 'keepMonths', 'Pick 1, 3, 6 or 12 months, or until deleted.');
@@ -525,6 +549,43 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { id, ...(await links.refresh(id)) };
   });
   on('GET', '/api/v1/web/links', 'web', () => ({ status: links.status() }));
+  const linkOf = (id) => {
+    const r = S.getRecord('calendars', id);
+    const d = r && !r.deleted ? S.readData(r) : null;
+    if (!d || d.kind !== 'link') throw new HttpError(404, 'not-found', "That calendar link isn't on this server.");
+    return { r, d };
+  };
+  /** Check a calendar link now, or change how often it's checked. */
+  on('POST', '/api/v1/web/links/(cal_[A-Za-z0-9_-]{12})/refresh', 'web', async ({ m }) => {
+    linkOf(m[1]);
+    return await links.refresh(m[1]);
+  });
+  on('PATCH', '/api/v1/web/links/(cal_[A-Za-z0-9_-]{12})', 'web', async ({ m, body }) => {
+    const { r, d } = linkOf(m[1]);
+    const next = { ...d };
+    if (body.name != null) next.name = cleanName(body.name, 'calendar name');
+    if (body.refresh != null) {
+      if (!['hourly', 'daily', 'weekly'].includes(body.refresh)) throw new HttpError(400, 'refresh', 'Pick hourly, daily or weekly.');
+      next.refresh = body.refresh;
+    }
+    S.putRecord({ coll: 'calendars', id: r.id, owner: r.owner, share: r.share, deleted: false, data: next, by: 'web' });
+    return { ok: true };
+  });
+  /** Stop showing a calendar link: the calendar and its events go from every phone. */
+  on('DELETE', '/api/v1/web/links/(cal_[A-Za-z0-9_-]{12})', 'web', ({ m }) => {
+    const { r } = linkOf(m[1]);
+    const prefix = `${m[1]}.`;
+    let n = 0;
+    for (const e of S.allVisible('*', 'events')) {
+      if (e.data?.calendar === m[1] || e.id.startsWith(prefix)) {
+        S.putRecord({ coll: 'events', id: e.id, owner: e.owner, share: e.share, deleted: true, data: null, by: 'web' });
+        n++;
+      }
+    }
+    S.putRecord({ coll: 'calendars', id: r.id, owner: r.owner, share: r.share, deleted: true, data: null, by: 'web' });
+    links.forget?.(m[1]);
+    return { ok: true, events: n };
+  });
 
   // ---- web: maps ----
   on('GET', '/api/v1/web/maps', 'web', () => ({ regions: maps.list(), preferServer: maps.info().preferServer }));
@@ -532,6 +593,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     maps.setPrefer(body.preferServer);
     return { ok: true };
   });
+  /** Add a map region from the web page or the app (a .mwm file from Plenty Maps or CoMaps). */
+  on('PUT', '/api/v1/web/maps/([^/]+)', 'web-stream', ({ m, req, me, query, sha }) => maps.receive(req, decodeURIComponent(m[1]), sha, { version: query.get('version'), by: me.id }));
   on('DELETE', '/api/v1/web/maps/([^/]+)', 'web', ({ m }) => {
     maps.remove(decodeURIComponent(m[1]));
     return { ok: true };
@@ -551,6 +614,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
         group: String(r.data.list ?? r.data.calendar ?? (r.data.path ? String(r.data.path).split('/').slice(0, -1).join('/') : '') ?? '').slice(0, 120),
         color: typeof r.data.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.data.color) ? r.data.color : null,
         kind: r.data.kind ?? null,
+        refresh: r.data.kind === 'link' ? (r.data.refresh ?? 'daily') : undefined,
         locked: !!r.data.locked,
         owner: names[r.owner] ?? 'Someone',
         share: s.kind === 'household' ? 'Whole household' : s.kind === 'people' ? s.people.map((p) => names[p] ?? 'someone').join(', ') : 'Only them',
@@ -583,7 +647,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     // Behind a reverse proxy (PLENTY_TRUST_PROXY=1) the visitor's address is the first in X-Forwarded-For.
     const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
     const ip = forwarded || req.socket?.remoteAddress || '';
-    const streaming = route.kind === 'phone-stream';
+    const streaming = route.kind.endsWith('-stream');
     const raw = streaming ? Buffer.alloc(0) : await readBody(route.kind === 'phone-raw' ? 50 * 1024 * 1024 : 8 * 1024 * 1024);
     let body = {};
     if (route.kind !== 'phone-raw' && !streaming && raw.length) {
@@ -604,13 +668,19 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       if (requireBox && !boxed && !streaming) throw new HttpError(400, 'box', 'This server only takes encrypted requests. Update the app.');
       ctx.dev = phoneAuth(req, url.pathname + url.search, raw, streaming ? ctx.sha : undefined);
       S.touchDevice(ctx.dev.id, { ip });
-    } else if (route.kind === 'web') {
+    } else if (route.kind === 'web' || route.kind === 'web-stream') {
       sameOrigin(req);
       if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+      if (streaming) {
+        // a big upload (a map): checked by its sha256 when one is sent (the app always sends it)
+        ctx.sha = String(req.headers['x-content-sha256'] ?? '') || null;
+        if (ctx.sha && !/^[A-Za-z0-9_-]{43}$/.test(ctx.sha)) throw new HttpError(400, 'checksum', 'That X-Content-SHA256 isn\'t a sha256.');
+      }
       if (req.headers.authorization) {
         // An admin's phone (the Plenty Connect app) does everything the web page does, with its signed requests.
-        if (requireBox && !boxed) throw new HttpError(400, 'box', 'This server only takes encrypted requests. Update the app.');
-        ctx.dev = phoneAuth(req, url.pathname + url.search, raw);
+        if (requireBox && !boxed && !streaming) throw new HttpError(400, 'box', 'This server only takes encrypted requests. Update the app.');
+        if (streaming && !ctx.sha) throw new HttpError(400, 'checksum', 'Send the file\'s sha256 in X-Content-SHA256.');
+        ctx.dev = phoneAuth(req, url.pathname + url.search, raw, streaming ? ctx.sha : undefined);
         const p = S.person(ctx.dev.person);
         if (!p?.admin) throw new HttpError(403, 'admin', 'Only admins can do that. An admin can make you one.');
         S.touchDevice(ctx.dev.id, { ip });

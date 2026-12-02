@@ -3,7 +3,7 @@
 //   DATA_DIR/backups/<date>/plenty.db  (a consistent copy made with VACUUM INTO; record data is still sealed)
 //   DATA_DIR/backups/<date>/files/      (hard links to the sealed files, so no extra space is used)
 // keys.json is NOT copied into backups: keep it somewhere safe yourself. Without it a backup can't be read.
-// Restore with: node scripts/restore.mjs <date>   (stop the server first)
+// Restore from the web page or the app (the server restarts to do it), or by hand: node scripts/restore.mjs <date>
 // Also prunes old note versions (kept 30 days).
 
 import { mkdirSync, readdirSync, rmSync, existsSync, linkSync, copyFileSync, statSync, renameSync } from 'node:fs';

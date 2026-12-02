@@ -256,6 +256,25 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     renamePerson(id, name) {
       db.prepare('UPDATE people SET name = ? WHERE id = ?').run(name, id);
     },
+    /**
+     * Takes someone off the server: their phones, sign-ins, join codes, phone backups and everything they own
+     * (phones that could see it are told it's gone; old versions go too). Others' things shared with them stay.
+     */
+    removePerson(id) {
+      const owned = db.prepare('SELECT coll, id, share FROM records WHERE owner = ? AND deleted = 0').all(id);
+      for (const r of owned) S.putRecord({ coll: r.coll, id: r.id, owner: id, share: r.share, deleted: true, data: null, by: 'web' });
+      db.prepare('DELETE FROM versions WHERE (coll, id) IN (SELECT coll, id FROM records WHERE owner = ?)').run(id);
+      const devs = db.prepare('SELECT id FROM devices WHERE person = ?').all(id).map((d) => d.id);
+      for (const d of devs) {
+        for (const b of db.prepare('SELECT id FROM phone_backups WHERE device = ?').all(d)) rmSync(join(dataDir, 'phone-backups', b.id), { force: true });
+        db.prepare('DELETE FROM phone_backups WHERE device = ?').run(d);
+        S.removeDevice(d);
+      }
+      db.prepare('DELETE FROM invites WHERE person = ?').run(id);
+      S.dropSessionsOf(id);
+      db.prepare('DELETE FROM people WHERE id = ?').run(id);
+      return { records: owned.length, phones: devs.length };
+    },
 
     // ---- phones ----
     devices({ all = false } = {}) {

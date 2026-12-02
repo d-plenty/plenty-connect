@@ -389,7 +389,11 @@ function phonesTab() {
         const pass = prompt(`A passphrase for ${p.name} to sign in to this page with their name (at least 12 characters). Tell them in person.`);
         if (!pass) return;
         await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { passphrase: pass }));
-      } }, 'Set passphrase', h('span', { class: 'sr' }, ` for ${p.name}`)) : null)));
+      } }, 'Set passphrase', h('span', { class: 'sr' }, ` for ${p.name}`)) : null,
+      p.id === o.me?.id ? null : h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+        if (!confirm(`Take ${p.name} off the server? Their phones stop syncing, and everything they own goes from the server and from other phones (their own phones keep their copy). Download their data first if you want it (Download, Whose).`)) return;
+        await act(() => api('DELETE', `/api/v1/web/people/${p.id}`));
+      } }, 'Remove', h('span', { class: 'sr' }, ` ${p.name}`)))));
   return [
     card('Phones', list.length ? list : h('p', { class: 'empty' }, 'No phones yet.'), { right: h('button', { class: 'btn btn-primary', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a phone') }),
     card('People', people, { sub: 'Each person\'s phones share their things. People choose what to share with the household. Admins can open this page (with their name and passphrase, or their phone) and do everything here from the Plenty Connect app.' }),
@@ -606,8 +610,29 @@ async function backupsTab() {
             out.replaceChildren(message('error', e.message));
           }
         } }, 'Back up now'))),
-      b.server.length ? b.server.map((x) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, new Date(`${x.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })), h('span', { class: 'muted' }, size(x.size))))) : h('p', { class: 'empty' }, 'No backups yet. The first one runs tonight after 3 am, or tap Back up now.')),
-      { sub: `A copy of everything every night after 3 am. Last backup: ${ago(b.last)}. To restore one, stop the server and run: node scripts/restore.mjs <date>` }),
+      b.server.length ? b.server.map((x) => {
+        const day = new Date(`${x.date}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+        return h('div', { class: 'item' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, day), h('span', { class: 'muted' }, size(x.size))),
+          h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+            if (!confirm(`Put back the backup from ${day}? Everything on the server goes back to how it was then: changes since are set aside (in a before-restore folder next to the data, not deleted), and phones added since will need adding again. The server restarts to do it, which takes a few seconds.`)) return;
+            try {
+              await api('POST', '/api/v1/web/backups/restore', { date: x.date, confirm: x.date });
+              out.replaceChildren(message('note', 'Restarting with that backup… this page reloads by itself.'));
+              const back = async () => {
+                try {
+                  await api('GET', '/api/v1/about');
+                  location.reload();
+                } catch {
+                  setTimeout(back, 1500);
+                }
+              };
+              setTimeout(back, 2500);
+            } catch (e) {
+              out.replaceChildren(message('error', e.message));
+            }
+          } }, 'Put back', h('span', { class: 'sr' }, ` the backup from ${day}`)));
+      }) : h('p', { class: 'empty' }, 'No backups yet. The first one runs tonight after 3 am, or tap Back up now.')),
+      { sub: `A copy of everything every night after 3 am. Last backup: ${ago(b.last)}. Put back puts the server back to that night (the server restarts itself to do it; with Docker it comes straight back).` }),
     card('Phone backups', b.phones.length ? b.phones.map((x) => h('div', { class: 'item' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, x.phone), h('span', { class: 'muted' }, `${APP_NAMES[x.app] ?? x.app} · ${size(x.size)}`)), h('span', { class: 'muted' }, ago(x.made)))) : h('p', { class: 'empty' }, 'No phone backups yet.'),
       { sub: 'Backup files phones keep here (the last 10 for each app on each phone).' }),
   ];
@@ -630,8 +655,58 @@ async function mapsTab() {
         await api('PUT', '/api/v1/web/maps', { preferServer: !m.preferServer });
         route();
       })),
-    rows.length ? rows : h('p', { class: 'empty' }, 'No maps here yet. When a phone downloads a map, it can save a copy here for the others.'))));
+    rows.length ? rows : h('p', { class: 'empty' }, 'No maps here yet. When a phone downloads a map, it can save a copy here for the others.'),
+    mapUpload())));
   return parts;
+}
+
+/** Add a map region file (.mwm, from Plenty Maps or CoMaps) from this computer. */
+function mapUpload() {
+  const out = h('div');
+  const input = h('input', { type: 'file', id: 'map-file', accept: '.mwm', class: 'sr' });
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (!/^[A-Za-z0-9_.\-]+\.mwm$/.test(file.name)) {
+      out.replaceChildren(message('error', 'Pick a map region file: a name like Australia_Queensland.mwm.'));
+      return;
+    }
+    out.replaceChildren(message('note', `Sending ${file.name} (${size(file.size)})…`));
+    try {
+      const r = await fetch(`/api/v1/web/maps/${encodeURIComponent(file.name)}`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.message ?? 'That didn\'t work. Try again.');
+      route();
+    } catch (e) {
+      out.replaceChildren(message('error', e.message));
+    }
+  });
+  return h('div', { class: 'card-body' }, out, h('div', { class: 'actions' }, input,
+    h('label', { class: 'btn', for: 'map-file' }, icon(I.plus, { size: 18 }), 'Add a map file')),
+  h('p', { class: 'muted' }, 'A region file (.mwm) from Plenty Maps or CoMaps. Phones in the household can then get it from here.'));
+}
+
+/** The calendar links the server checks: check now, how often, rename, remove. */
+async function linksCard() {
+  const [{ items }, { status }] = await Promise.all([api('GET', '/api/v1/web/list/calendars'), api('GET', '/api/v1/web/links')]);
+  const links = items.filter((c) => c.kind === 'link');
+  if (!links.length) return null;
+  return card('Calendar links', links.map((c) => {
+    const st = status[c.id] ?? {};
+    const often = h('select', { 'aria-label': `How often to check ${c.label}` }, [['hourly', 'Every hour'], ['daily', 'Every day'], ['weekly', 'Every week']].map(([v, t]) => h('option', { value: v, selected: v === (c.refresh ?? 'daily') ? true : null }, t)));
+    often.addEventListener('change', () => act(() => api('PATCH', `/api/v1/web/links/${c.id}`, { refresh: often.value })));
+    return h('div', { class: 'item' },
+      h('div', { class: 'grow' }, h('span', { class: 'name' }, c.label), h('span', { class: 'muted' }, st.error ? `Problem: ${st.error}` : `${st.count ?? 0} events · checked ${ago(st.at)}`)),
+      h('div', { class: 'actions' }, often,
+        h('button', { class: 'btn btn-small', onclick: () => act(() => api('POST', `/api/v1/web/links/${c.id}/refresh`)) }, 'Check now', h('span', { class: 'sr' }, ` ${c.label}`)),
+        h('button', { class: 'btn btn-small', onclick: async () => {
+          const name = prompt('New name', c.label);
+          if (name) await act(() => api('PATCH', `/api/v1/web/links/${c.id}`, { name }));
+        } }, 'Rename', h('span', { class: 'sr' }, ` ${c.label}`)),
+        h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+          if (!confirm(`Remove ${c.label}? It goes from every phone.`)) return;
+          await act(() => api('DELETE', `/api/v1/web/links/${c.id}`));
+        } }, 'Remove', h('span', { class: 'sr' }, ` ${c.label}`))));
+  }), { sub: 'Links the server checks for the household.' });
 }
 
 // ------------------------------------------------------------------ calendars (with links the server subscribes to)
@@ -655,6 +730,8 @@ async function calendarsTab() {
       err.replaceChildren(message('error', ex.message));
     }
   });
+  const lc = await linksCard();
+  if (lc) parts.push(lc);
   parts.push(card('Add a calendar link', f, { sub: 'The server fetches it, so every phone gets it without each phone fetching the link. Shared view-only.' }));
   return parts;
 }

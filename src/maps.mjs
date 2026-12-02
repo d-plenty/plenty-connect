@@ -47,7 +47,7 @@ export function makeMaps(S, { now = () => Date.now() } = {}) {
     });
     try {
       await pipeline(req, count, createWriteStream(tmp, { mode: 0o600 }));
-      if (hash.digest('base64url') !== sha) throw new HttpError(400, 'checksum', 'The map file arrived damaged. Try again.');
+      if (sha && hash.digest('base64url') !== sha) throw new HttpError(400, 'checksum', 'The map file arrived damaged. Try again.');
       renameSync(tmp, target);
     } catch (e) {
       rmSync(tmp, { force: true });
