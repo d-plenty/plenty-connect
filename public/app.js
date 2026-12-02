@@ -92,7 +92,7 @@ const ago = (ms) => {
   return new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 };
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
-const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps' };
+const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder' };
 const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file' };
 
 // ------------------------------------------------------------------ accessibility and look (this browser only)

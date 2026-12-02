@@ -105,7 +105,7 @@ const safePath = (p, fallback) => {
   return parts.length ? parts.join('/') : fallback;
 };
 
-export function toDownload(coll, rows) {
+export function toDownload(coll, rows, getFile = () => null) {
   switch (coll) {
     case 'contacts':
       return vcf(rows);
@@ -124,6 +124,22 @@ export function toDownload(coll, rows) {
         used.add(name);
         return { name, bytes: Buffer.from(String(n.text ?? '')) };
       });
+      return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
+    }
+    case 'recordings': {
+      // the audio itself, named after each recording (the list of them is in recordings.json)
+      const used = new Set();
+      const files = [];
+      for (const { id, data: r } of rows) {
+        const f = r.file ? getFile(r.file) : null;
+        if (!f) continue;
+        const ext = String(r.ext || 'm4a').replace(/[^a-z0-9]/gi, '').slice(0, 5) || 'm4a';
+        let name = safePath(r.name, id) + '.' + ext;
+        while (used.has(name)) name = name.replace(/(\.[a-z0-9]+)$/i, ' (2)$1');
+        used.add(name);
+        files.push({ name, bytes: f.bytes });
+      }
+      files.push({ name: 'recordings.json', bytes: Buffer.from(JSON.stringify(rows.map((r) => ({ id: r.id, ...r.data })), null, 2)) });
       return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
     }
     default:
