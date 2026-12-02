@@ -136,6 +136,16 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     if (s.kind === 'people') return `${listNames(s.people.map((p) => n[p] ?? 'someone'))} (${how})`;
     return owner === HOUSEHOLD ? 'Only admins' : owner === 'ha' ? 'Nobody (no one has Home Assistant)' : `Only ${n[owner] ?? 'them'}`;
   };
+  /**
+   * A to-do on one of the household's lists, or an event in one of its calendars, belongs to the household too when
+   * whoever adds it can change that list or calendar (so anyone it's shared with "can change" can change or delete it).
+   */
+  const inHouseholdParent = (person, coll, data) => {
+    const parent = coll === 'todo' ? ['todo', data?.listId] : coll === 'events' ? ['calendars', data?.calendar] : null;
+    if (!parent || typeof parent[1] !== 'string') return false;
+    const r = S.getRecord(parent[0], parent[1]);
+    return !!r && !r.deleted && r.owner === HOUSEHOLD && S.canEdit(person, r.owner, r.share);
+  };
   /** Deleting and re-sharing: the owner (every admin, for the household's things), or anyone who can change a household or Home Assistant thing. */
   const mayManage = (person, row) => S.owns(person, row.owner) || ((row.owner === HOUSEHOLD || row.owner === 'ha') && S.canEdit(person, row.owner, row.share));
 
@@ -357,7 +367,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       if (live && !S.canEdit(dev.person, live.owner, live.share)) return { c, id, error: 'view-only' };
       // new: theirs, or the household's (an admin making a household calendar, list or contact on a phone)
       let owner = live ? live.owner : (cur && cur.owner === HOUSEHOLD) || ch.owner === HOUSEHOLD ? HOUSEHOLD : dev.person;
-      if (!live && owner === HOUSEHOLD && !admin) owner = dev.person;
+      if (!live && owner === HOUSEHOLD && !admin && !inHouseholdParent(dev.person, c, ch.data)) owner = dev.person;
       const manage = !live || mayManage(dev.person, live);
       let share = live ? live.share : cur && owner === HOUSEHOLD ? cur.share : 'private';
       if (ch.share != null && ch.share !== share) {

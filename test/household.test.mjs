@@ -146,6 +146,14 @@ test('the household owns what admins make; every admin can change it, others wha
   // someone who isn't an admin asking for "household" just gets their own
   const r6 = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'calendars', id: 'cal_sarahs', owner: 'household', data: { name: 'Sarah' } }] });
   assert.equal(r6.json.results[0].owner, sarah);
+  // a to-do on the household's can-change list, or an event in its calendar (once it can change), is the household's too
+  const t = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'todo', id: 'item_on_groceries', owner: 'household', share: 'household', data: { list: 'Groceries', listId: list.json.id, title: 'Milk' } }] });
+  assert.equal(t.json.results[0].owner, 'household');
+  const ro = (await declan('POST', '/api/v1/web/items/calendars', { name: 'School', share: 'household:view' })).json.id;
+  const t2 = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: 'ev_school', owner: 'household', share: 'household:view', data: { calendar: ro, title: 'Sneaky' } }] });
+  assert.equal(t2.json.results[0].owner, sarah, "School is view-only to her: an event she adds is hers, not the household's");
+  const t3 = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: 'ev_family', owner: 'household', share: 'household', data: { calendar: cal.json.id, title: 'Picnic' } }] });
+  assert.equal(t3.json.results[0].owner, 'household', 'Family is "can change" now');
   // the web page can edit and lists them
   const pt = await declan('PATCH', `/api/v1/web/items/notes/${note.json.id}`, { text: 'changed on the web' });
   assert.equal(pt.status, 200);
