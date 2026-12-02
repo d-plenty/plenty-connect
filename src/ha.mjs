@@ -8,9 +8,10 @@
 // Due dates sync; reminders and repeats stay on each phone (they're not in Home Assistant's to-do lists).
 //
 // Calendars (when turned on): Home Assistant's calendars are read every cycle (a month back to a year ahead) and
-// shown in Plenty Calendar as household calendars, view-only. Change those events in Home Assistant or the
-// calendar it comes from (Google, CalDAV, Local Calendar...). Notes have nothing to sync with: Home Assistant has
-// no notes.
+// shown in Plenty Calendar as household calendars. Where Home Assistant lets a calendar be changed (Local
+// Calendar, CalDAV and others say so in their "supported_features"), a phone can add, change and delete its events
+// too (editCalendarEvent); calendars Home Assistant can only read (holidays, most others) stay view-only, and the
+// app says why. Notes have nothing to sync with: Home Assistant has no notes.
 
 import { seal, open, b64u, sha256 } from './store.mjs';
 import { HttpError } from './auth.mjs';
@@ -141,6 +142,15 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
       ha.calendars[c.entity_id] ??= { name: c.name ?? c.entity_id, on: true };
       ha.calendars[c.entity_id].name = c.name ?? ha.calendars[c.entity_id].name;
     }
+    // what Home Assistant lets each calendar do: 1 add, 2 delete, 4 change (CalendarEntityFeature)
+    try {
+      const states = (await call(ha, 'GET', '/api/states')) ?? [];
+      for (const st of states) {
+        if (ha.calendars[st.entity_id]) ha.calendars[st.entity_id].features = Number(st.attributes?.supported_features ?? 0) | 0;
+      }
+    } catch {
+      /* read-only, then */
+    }
     const from = new Date(now() - 31 * DAY).toISOString();
     const to = new Date(now() + 366 * DAY).toISOString();
     for (const [entity, c] of Object.entries(ha.calendars)) {
@@ -149,7 +159,8 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
         continue;
       }
       const calId = calRecord(entity);
-      const calData = { name: c.name, color: c.color ?? null, kind: 'ha', entity };
+      const f = c.features ?? 0;
+      const calData = { name: c.name, color: c.color ?? null, kind: 'ha', entity, canAdd: !!(f & 1), canDelete: !!(f & 2), canChange: !!(f & 4) };
       const cur = S.getRecord('calendars', calId);
       const curData = cur && !cur.deleted ? S.readData(cur) : null;
       if (!curData || JSON.stringify(curData) !== JSON.stringify(calData)) S.putRecord({ coll: 'calendars', id: calId, owner: HA_OWNER, share: SHARE, deleted: false, data: calData, by: 'ha' });
@@ -164,7 +175,8 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
         keep.add(id);
         // all-day ends are the day after in Home Assistant; Plenty Calendar keeps the last day
         const end = e.ms == null || Number.isNaN(e.ms) ? s.ms : (s.allDay ? Math.max(s.ms, e.ms - DAY) : e.ms);
-        const data = { calendar: calKey(entity), title: String(ev.summary ?? ''), start: s.ms, end, allDay: s.allDay, tz: null, location: ev.location ?? null, notes: ev.description ?? null, readOnly: true };
+        const data = { calendar: calKey(entity), title: String(ev.summary ?? ''), start: s.ms, end, allDay: s.allDay, tz: null, location: ev.location ?? null, notes: ev.description ?? null,
+          readOnly: !(f & 4) && !(f & 2), uid: ev.uid ?? null, recurrenceId: ev.recurrence_id ?? null, rrule: ev.rrule ?? null };
         const old = S.getRecord('events', id);
         const oldData = old && !old.deleted ? S.readData(old) : null;
         if (!oldData || JSON.stringify(oldData) !== JSON.stringify(data)) {
@@ -300,5 +312,96 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     }
   }
 
-  return { connect, disconnect, setLists, status, cycle };
+  // ---------------------------------------------------------------- changing Home Assistant calendars from a phone
+
+  /** Home Assistant's WebSocket API, for what its REST API can't do (changing and deleting calendar events). */
+  async function ws(ha, message) {
+    if (typeof WebSocket !== 'function') throw new HttpError(501, 'ha-ws', 'This server\'s Node can\'t talk to Home Assistant that way. Update the image.');
+    const url = ha.url.replace(/^http/, 'ws') + '/api/websocket';
+    return await new Promise((resolve, reject) => {
+      const sock = new WebSocket(url);
+      const timer = setTimeout(() => {
+        sock.close();
+        reject(new HttpError(502, 'ha', 'Home Assistant didn\'t answer in time.'));
+      }, TIMEOUT);
+      sock.onerror = () => {
+        clearTimeout(timer);
+        reject(new HttpError(502, 'ha', 'Couldn\'t reach Home Assistant at that address.'));
+      };
+      sock.onmessage = (e) => {
+        let m;
+        try {
+          m = JSON.parse(String(e.data));
+        } catch {
+          return;
+        }
+        if (m.type === 'auth_required') sock.send(JSON.stringify({ type: 'auth', access_token: token(ha) }));
+        else if (m.type === 'auth_invalid') {
+          clearTimeout(timer);
+          sock.close();
+          reject(new HttpError(400, 'ha-token', 'Home Assistant didn\'t accept that token.'));
+        } else if (m.type === 'auth_ok') sock.send(JSON.stringify({ id: 1, ...message }));
+        else if (m.type === 'result' && m.id === 1) {
+          clearTimeout(timer);
+          sock.close();
+          if (m.success) resolve(m.result ?? null);
+          else reject(new HttpError(422, 'ha-calendar', m.error?.message ? `Home Assistant said: ${m.error.message}` : 'Home Assistant wouldn\'t make that change.'));
+        }
+      };
+    });
+  }
+
+  const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const timesOf = (d) => {
+    const start = Number(d.start);
+    const end = Number(d.end ?? d.start);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) throw new HttpError(400, 'times', 'An event needs a start before its end.');
+    // Home Assistant's all-day ends are the day after; Plenty Calendar keeps the last day
+    return d.allDay ? { start: isoDay(start), end: isoDay(end + DAY) } : { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+  };
+  const text = (v, max) => (v == null ? undefined : String(v).slice(0, max));
+
+  /**
+   * A phone adds, changes or deletes an event in a Home Assistant calendar it can change. [calendar] is the
+   * calendar's record id ("ha.c…"), [id] the event's ("ha.e…", for change and delete). Afterwards the calendars
+   * are read again, so every phone gets Home Assistant's own copy.
+   */
+  async function editCalendarEvent({ op, calendar, id, event }) {
+    const ha = cfg();
+    if (!ha || !ha.calendarSync) throw new HttpError(409, 'ha-off', 'Home Assistant calendars aren\'t turned on.');
+    const entity = Object.keys(ha.calendars ?? {}).find((e) => calRecord(e) === calendar && ha.calendars[e].on);
+    if (!entity) throw new HttpError(404, 'not-found', 'That isn\'t a Home Assistant calendar on this server.');
+    const f = ha.calendars[entity].features ?? 0;
+    const why = 'Home Assistant can only read this calendar, so it can\'t be changed from here.';
+    const d = event ?? {};
+    if (op === 'create') {
+      if (!(f & 1)) throw new HttpError(403, 'ha-read-only', why);
+      const t = timesOf(d);
+      const body = { entity_id: entity, summary: text(d.title, 500) || 'Event', description: text(d.notes, 20000), location: text(d.location, 500) };
+      if (d.allDay) Object.assign(body, { start_date: t.start, end_date: t.end });
+      else Object.assign(body, { start_date_time: t.start, end_date_time: t.end });
+      await call(ha, 'POST', '/api/services/calendar/create_event', body);
+    } else {
+      const cur = S.getRecord('events', String(id ?? ''));
+      const data = cur && !cur.deleted ? S.readData(cur) : null;
+      if (!data || !String(id).startsWith(eventPrefix(entity)) || !data.uid) throw new HttpError(404, 'not-found', 'That event isn\'t in Home Assistant any more.');
+      const which = { entity_id: entity, uid: data.uid, ...(data.recurrenceId ? { recurrence_id: data.recurrenceId } : {}) };
+      if (op === 'delete') {
+        if (!(f & 2)) throw new HttpError(403, 'ha-read-only', why);
+        await ws(ha, { type: 'calendar/event/delete', ...which });
+      } else if (op === 'update') {
+        if (!(f & 4)) throw new HttpError(403, 'ha-read-only', why);
+        const t = timesOf(d);
+        await ws(ha, { type: 'calendar/event/update', ...which, event: { summary: text(d.title, 500) || 'Event', dtstart: t.start, dtend: t.end, description: text(d.notes, 20000) ?? '', location: text(d.location, 500) ?? '' } });
+      } else {
+        throw new HttpError(400, 'op', 'Say create, update or delete.');
+      }
+    }
+    const did = { sent: 0, read: 0, calendar: 0 };
+    await syncCalendars(ha, did);
+    saveCfg(ha);
+    return { ok: true };
+  }
+
+  return { connect, disconnect, setLists, status, cycle, editCalendarEvent };
 }

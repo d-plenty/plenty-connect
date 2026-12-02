@@ -18,10 +18,49 @@ let clock = Date.UTC(2026, 11, 1, 5, 0, 0); // 3 pm in Brisbane, so a backup is 
 const ha = { calendars: { 'calendar.family': { name: 'Family', events: [
   { uid: 'e1', summary: 'Dentist', start: { dateTime: '2026-12-10T09:00:00+10:00' }, end: { dateTime: '2026-12-10T10:00:00+10:00' }, location: 'Town' },
   { uid: 'e2', summary: 'Holiday', start: { date: '2026-12-24' }, end: { date: '2026-12-27' } },
+] }, 'calendar.home': { name: 'Home', features: 7, events: [
+  { uid: 'h1', summary: 'Bins', start: { dateTime: '2026-12-08T18:00:00+10:00' }, end: { dateTime: '2026-12-08T18:30:00+10:00' } },
 ] } }, token: 'secret-token', lists: { 'todo.house': { name: 'House', items: [{ uid: 'u1', summary: 'Put the bins out', status: 'needs_action' }] }, 'todo.jess': { name: 'Jess', items: [] } }, next: 2 };
 const ICS = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'BEGIN:VEVENT', 'UID:term1', 'SUMMARY:Term 1 starts', 'DTSTART;VALUE=DATE:20270127', 'DTEND;VALUE=DATE:20270128', 'END:VEVENT',
   'BEGIN:VEVENT', 'UID:mtg', 'SUMMARY:Parent\\, teacher night', 'DTSTART;TZID=Australia/Brisbane:20270210T180000', 'DTEND;TZID=Australia/Brisbane:20270210T193000',
   'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:-PT30M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+// Home Assistant's WebSocket API, just enough for calendar/event/update and /delete
+function wsFrame(text) {
+  const p = Buffer.from(text);
+  const head = p.length < 126 ? Buffer.from([0x81, p.length]) : Buffer.from([0x81, 126, p.length >> 8, p.length & 255]);
+  return Buffer.concat([head, p]);
+}
+function wsRead(buf) {
+  let len = buf[1] & 127;
+  let at = 2;
+  if (len === 126) [len, at] = [buf.readUInt16BE(2), 4];
+  const mask = buf.subarray(at, at + 4);
+  const out = Buffer.alloc(len);
+  for (let i = 0; i < len; i++) out[i] = buf[at + 4 + i] ^ mask[i % 4];
+  return { op: buf[0] & 15, text: out.toString() };
+}
+function haSocket(req, sock) {
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  sock.write(wsFrame(JSON.stringify({ type: 'auth_required' })));
+  sock.on('data', (buf) => {
+    const f = wsRead(buf);
+    if (f.op === 8) return sock.end();
+    const m = JSON.parse(f.text);
+    const send = (o) => sock.write(wsFrame(JSON.stringify(o)));
+    if (m.type === 'auth') return send({ type: m.access_token === ha.token ? 'auth_ok' : 'auth_invalid' });
+    const c = ha.calendars[m.entity_id];
+    const i = c?.events.findIndex((e) => e.uid === m.uid) ?? -1;
+    if (i < 0) return send({ id: m.id, type: 'result', success: false, error: { message: 'Event not found' } });
+    if (m.type === 'calendar/event/delete') c.events.splice(i, 1);
+    if (m.type === 'calendar/event/update') {
+      const e = m.event;
+      const t = (v) => (v.length === 10 ? { date: v } : { dateTime: v });
+      c.events[i] = { uid: m.uid, summary: e.summary, start: t(e.dtstart), end: t(e.dtend), description: e.description, location: e.location };
+    }
+    send({ id: m.id, type: 'result', success: true, result: null });
+  });
+}
 function fakeServer() {
   return createServer((req, res) => {
     let body = '';
@@ -39,7 +78,15 @@ function fakeServer() {
       const b = body ? JSON.parse(body) : {};
       if (req.url === '/api/calendars') return json(Object.entries(ha.calendars).map(([e, c]) => ({ entity_id: e, name: c.name })));
       if (req.url.startsWith('/api/calendars/')) return json(ha.calendars[decodeURIComponent(req.url.slice(15).split('?')[0])]?.events ?? []);
-      if (req.url === '/api/states') return json(Object.entries(ha.lists).map(([e, l]) => ({ entity_id: e, attributes: { friendly_name: l.name } })).concat([{ entity_id: 'light.kitchen', attributes: {} }]));
+      if (req.url === '/api/states') return json(Object.entries(ha.lists).map(([e, l]) => ({ entity_id: e, attributes: { friendly_name: l.name } }))
+        .concat(Object.entries(ha.calendars).map(([e, c]) => ({ entity_id: e, attributes: { friendly_name: c.name, supported_features: c.features ?? 0 } })))
+        .concat([{ entity_id: 'light.kitchen', attributes: {} }]));
+      if (req.url === '/api/services/calendar/create_event') {
+        const c = ha.calendars[b.entity_id];
+        if (!(c.features & 1)) return json({ message: 'not supported' }, 400);
+        c.events.push({ uid: `h${ha.next++}`, summary: b.summary, start: b.start_date ? { date: b.start_date } : { dateTime: b.start_date_time }, end: b.end_date ? { date: b.end_date } : { dateTime: b.end_date_time }, description: b.description, location: b.location });
+        return json([]);
+      }
       const l = ha.lists[b.entity_id];
       if (req.url.startsWith('/api/services/todo/get_items')) return json({ changed_states: [], service_response: { [b.entity_id]: { items: l.items } } });
       if (req.url === '/api/services/todo/add_item') {
@@ -85,6 +132,7 @@ let me;
 
 before(async () => {
   fake = fakeServer();
+  fake.on('upgrade', haSocket);
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
   fakeBase = `http://127.0.0.1:${fake.address().port}`;
   dir = mkdtempSync(join(tmpdir(), 'pcf-'));
@@ -126,11 +174,11 @@ test('Home Assistant: calendars, when turned on, come to phones view-only and fo
   await web('PATCH', '/api/v1/web/ha', { calendarSync: true });
   await app.ha.cycle();
   got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
-  const cal = got.find((c) => c.c === 'calendars' && c.owner === 'ha');
-  assert.equal(cal.data.name, 'Family');
+  const cal = got.find((c) => c.c === 'calendars' && c.owner === 'ha' && c.data.name === 'Family');
+  assert.equal(cal.data.canChange, false, 'Home Assistant can only read this one');
   assert.equal(cal.data.kind, 'ha');
   assert.equal(cal.share, 'household:view');
-  const events = got.filter((c) => c.c === 'events' && c.owner === 'ha' && !c.deleted);
+  const events = got.filter((c) => c.c === 'events' && c.owner === 'ha' && !c.deleted && c.id.split('.')[0] + '.' + c.data.calendar === cal.id);
   assert.equal(events.length, 2);
   // the phone finds the calendar as "<before the dot>.<data.calendar>"
   for (const e of events) assert.equal(e.id.split('.')[0] + '.' + e.data.calendar, cal.id);
@@ -152,6 +200,49 @@ test('Home Assistant: calendars, when turned on, come to phones view-only and fo
   await web('PATCH', '/api/v1/web/ha', { calendarSync: false });
   got = (await me.call('GET', '/api/v1/sync?c=calendars&since=0')).json.changes;
   assert.ok(got.find((c) => c.id === cal.id).deleted);
+});
+
+test('Home Assistant: calendars it can change can be changed from a phone too', async () => {
+  await web('PATCH', '/api/v1/web/ha', { calendarSync: true });
+  await app.ha.cycle();
+  let got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  const home = got.find((c) => c.c === 'calendars' && c.owner === 'ha' && c.data.name === 'Home' && !c.deleted);
+  const family = got.find((c) => c.c === 'calendars' && c.owner === 'ha' && c.data.name === 'Family' && !c.deleted);
+  assert.deepEqual([home.data.canAdd, home.data.canChange, home.data.canDelete], [true, true, true]);
+  const inHome = () => got.filter((c) => c.c === 'events' && !c.deleted && c.id.split('.')[0] + '.' + c.data.calendar === home.id);
+  const bins = inHome().find((e) => e.data.title === 'Bins');
+  assert.equal(bins.data.readOnly, false);
+  // add
+  const start = Date.parse('2026-12-20T00:00:00Z');
+  let r = await me.call('POST', '/api/v1/ha/calendar', { op: 'create', calendar: home.id, event: { title: 'Christmas lunch', start, end: start, allDay: true, location: 'Mum\'s' } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual(ha.calendars['calendar.home'].events.at(-1).start, { date: '2026-12-20' });
+  assert.deepEqual(ha.calendars['calendar.home'].events.at(-1).end, { date: '2026-12-21' }, 'Home Assistant ends all-day events the day after');
+  got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  const lunch = inHome().find((e) => e.data.title === 'Christmas lunch');
+  assert.ok(lunch && lunch.data.allDay);
+  // change
+  const at = Date.parse('2026-12-08T09:00:00Z');
+  r = await me.call('POST', '/api/v1/ha/calendar', { op: 'update', calendar: home.id, id: bins.id, event: { title: 'Bins out', start: at, end: at + 1_800_000, allDay: false } });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(ha.calendars['calendar.home'].events.find((e) => e.uid === 'h1').summary, 'Bins out');
+  got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  assert.ok(inHome().some((e) => e.data.title === 'Bins out' && e.data.start === at));
+  // delete
+  r = await me.call('POST', '/api/v1/ha/calendar', { op: 'delete', calendar: home.id, id: lunch.id });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(!ha.calendars['calendar.home'].events.some((e) => e.summary === 'Christmas lunch'));
+  got = (await me.call('GET', '/api/v1/sync?c=calendars,events&since=0')).json.changes;
+  assert.ok(!inHome().some((e) => e.data.title === 'Christmas lunch'));
+  // a calendar Home Assistant can only read stays read-only
+  r = await me.call('POST', '/api/v1/ha/calendar', { op: 'create', calendar: family.id, event: { title: 'x', start, end: start, allDay: true } });
+  assert.equal(r.status, 403);
+  // and nothing else can be reached this way
+  r = await me.call('POST', '/api/v1/ha/calendar', { op: 'delete', calendar: home.id, id: 'events.someone-else' });
+  assert.equal(r.status, 404);
+  r = await me.call('POST', '/api/v1/ha/calendar', { op: 'create', calendar: 'cal.mine', event: { title: 'x', start, end: start } });
+  assert.equal(r.status, 404);
+  await web('PATCH', '/api/v1/web/ha', { calendarSync: false });
 });
 
 test('Home Assistant: its items come to phones, phone changes go back, both ways', async () => {

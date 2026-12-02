@@ -479,6 +479,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   on('GET', '/api/v1/maps', 'phone', () => ({ regions: maps.list(), preferServer: maps.info().preferServer }));
   on('GET', '/api/v1/maps/([^/]+)', 'phone-out', ({ m, res }) => maps.send(res, decodeURIComponent(m[1])).then(() => ({ $handled: true })));
   on('PUT', '/api/v1/maps/([^/]+)', 'phone-stream', ({ m, req, dev, query, sha }) => maps.receive(req, decodeURIComponent(m[1]), sha, { version: query.get('version'), by: dev.id }));
+  /** A phone adds, changes or deletes an event in a Home Assistant calendar (where Home Assistant allows it). */
+  on('POST', '/api/v1/ha/calendar', 'phone', ({ body }) => ha.editCalendarEvent({ op: String(body.op ?? ''), calendar: String(body.calendar ?? ''), id: body.id, event: body.event }));
   on('POST', '/api/v1/links/refresh', 'phone', async ({ dev, body }) => {
     const row = S.getRecord('calendars', String(body.calendar ?? ''));
     if (!row || !S.canSee(dev.person, row.owner, row.share)) throw new HttpError(404, 'not-found', "That calendar isn't on the server.");
