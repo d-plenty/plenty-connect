@@ -128,7 +128,7 @@ test('the household owns what admins make; every admin can change it, others wha
   const byId = Object.fromEntries(got.json.changes.map((c) => [c.id, c]));
   assert.equal(byId[cal.json.id].owner, 'household');
   assert.equal(byId[list.json.id].data.kind, 'list');
-  assert.equal(byId[note.json.id].data.path, 'Household/Wi-Fi.txt');
+  assert.equal(byId[note.json.id].data.path, 'Household/Wi-Fi.md');
   assert.equal(byId[fam.json.id].data.family, true);
   // view-only: Sarah can't change the calendar or Grandma; she can change the list and the note
   const r1 = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'calendars', id: cal.json.id, base: byId[cal.json.id].rev, data: { name: 'Mine now' } }] });

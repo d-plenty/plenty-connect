@@ -539,7 +539,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
         const title = cleanName(b.title ?? b.name ?? old?.title, 'note title').replace(/[\\/:*?"<>|]/g, '-');
         const text = String(b.text ?? old?.text ?? '');
         if (text.length > 500_000) throw new HttpError(413, 'text', 'That note is too long.');
-        return { ...(old ?? {}), title, path: `Household/${title}.txt`, text, tags: Array.isArray(b.tags) ? b.tags.map(String).slice(0, 30) : old?.tags ?? [], household: true };
+        return { ...(old ?? {}), title, path: `Household/${title}.md`, text, tags: Array.isArray(b.tags) ? b.tags.map(String).slice(0, 30) : old?.tags ?? [], household: true };
       },
     },
     todo: { prefix: 'list', make: (b, old) => ({ ...(old ?? {}), kind: 'list', name: cleanName(b.name ?? old?.name, 'list name'), list: cleanName(b.name ?? old?.name, 'list name'), color: colorOf(b.color) ?? old?.color ?? null }) },
