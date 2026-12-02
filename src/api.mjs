@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.6.1';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
