@@ -26,11 +26,21 @@ The phone makes its own P-256 key pair (Android Keystore; the private key never 
 ```
 POST /api/v1/join
 { "code": "...", "name": "Jess",            // a new person, or "person": "<id>" for an existing one
-  "device": { "name": "Jess's phone", "pub": "<SPKI, base64url>", "app": "talk", "version": "0.1.0" } }
--> { serverId, deviceId, person: { id, name, admin }, house, addresses: { home, away }, box: "<server key>" }
+  "device": { "name": "Jess's phone", "pub": "<SPKI, base64url>", "app": "talk", "version": "0.1.0", "group": "<Android ID>" } }
+-> { serverId, deviceId, deviceName, person: { id, name, admin }, house, addresses: { home, away }, box: "<server key>" }
 ```
 
-A code made for a person (on the web page, "Add a phone for Declan") joins that person; otherwise the phone gives a name.
+A code made for a person (on the web page, "Add a device" for Declan) joins that person; otherwise the phone gives a name.
+`POST /api/v1/join/preview { code }` says which (`{ house, person: { name } | null, addresses }`) without using the
+code up, so the join screen can show the name filled in and locked.
+
+`group` (0.6) is the phone's Android ID, which is the same for every app signed with the Plenty key on that phone
+(and different for every other signer). The server keeps only sha256(server id + it), and uses it to show each
+phone once, with its apps; a new app on a phone that's already joined takes that phone's name.
+
+**Join once**: the first app to join asks `POST /api/v1/join-codes { apps: [...] }` for a 5-minute code for each
+other Plenty app on the phone, and hands each over to that app (signature-protected; only apps signed with the same
+key can ask or answer). Each app joins with its own key, as the same person.
 
 Before joining, the phone fetches `GET /api/v1/box` (`{ serverId, key, fingerprint }`), checks that
 base64url(sha256(key)) is the `k` from the QR code, and sends the join request over the encrypted link (below).
@@ -79,7 +89,8 @@ Refused (401): clock more than 10 minutes out (`clock`), nonce reused (`replay`)
 | `POST /api/v1/sync` `{ changes: [...] }` | Send changes (max 1000). Each result is `{ok, rev}`, `{conflict, current}` or `{error}` |
 | `PUT /api/v1/files` (raw bytes, `Content-Type`) | Store a picture or attachment, `{ hash }` (sha256, base64url) |
 | `GET /api/v1/files/<hash>` | Get it back |
-| `POST /api/v1/leave` | This phone leaves the server |
+| `POST /api/v1/leave` `{ all }` | This app leaves the server; with `all: true`, every Plenty app on this phone |
+| `POST /api/v1/join-codes` `{ apps }` | Join-once codes for the other Plenty apps on this phone |
 | `GET /api/v1/history/notes/<id>` | Old versions of a note (kept 30 days), newest first |
 | `PUT /api/v1/backups?app=&name=` (raw bytes) | Keep one of this phone's backup files on the server (last 10 per app) |
 | `GET /api/v1/backups`, `GET /api/v1/backups/<id>` | This phone's backup files, and one of them |
@@ -88,7 +99,7 @@ Refused (401): clock more than 10 minutes out (`clock`), nonce reused (`replay`)
 | `PUT /api/v1/maps/<name>.mwm?version=` | Upload a region, streamed. Sign the `X-Content-SHA256` header (the file's sha256, base64url) in place of the body hash |
 | `POST /api/v1/links/refresh` `{ calendar }` | Fetch a calendar link again now |
 
-`hello` also says whether Home Assistant is connected (and which to-do lists), so Plenty To Do can show the
+`hello` also says which Plenty apps on this phone are joined (`you.apps`) and its name (`you.deviceName`), and whether Home Assistant is connected (and which to-do lists), so Plenty To Do can show the
 Home Assistant badge and leave Home Assistant to the server.
 
 ### A change
@@ -101,8 +112,20 @@ Home Assistant badge and leave Home Assistant to the server.
 
 - `base` must match the server's current `rev` for that record, or the answer is a **conflict** with the server's copy.
   The app then merges (or keeps both, for notes) and sends again with the new `base`.
+- **0.6: the last change wins.** Send `{ lastWins: true, changes }` and a change based on an old `rev` replaces the
+  server's copy anyway (`{ ok, rev, replaced: true }`); what it replaced is kept in the record's versions
+  (`GET /api/v1/history/<collection>/<id>`). View-only records still can't be changed.
 - Only the owner (the person whose phone first sent it) can change `share` or delete.
+- `owner: "household"`: the household's things (made on the web page, or sent by an admin with `"owner": "household"`).
+  Every admin owns them (change, delete, re-share); others get what the share says, and with "can change" they can
+  delete them too. They stay when an admin is taken off. Home Assistant's things are owned by `"ha"`, shared with
+  whoever an admin has given Home Assistant.
 - `:view` means others can see it but not change it (`view-only`).
+- When someone can't see a record any more (its share changed), their next sync gets it as
+  `{ deleted: true, data: null, gone: "unshared" }`, so their phones drop it.
+
+The words for a share are the same everywhere: "Only Declan" (the owner; "Only admins" for the household's),
+"Everyone in the household (view only)", "Everyone in the household (can change)", or the people's names.
 
 ## What's in a record
 
@@ -111,10 +134,11 @@ Home Assistant badge and leave Home Assistant to the server.
 | `contacts` | `{ name: {given, family, middle, prefix, suffix, display}, phones: [{type, number}], emails: [{type, address}], addresses: [{type, street, city, region, postcode, country}], org, birthday, notes, groups: [], photo: <file hash>, starred }` |
 | `calls` | `{ number, name, type: incoming\|outgoing\|missed\|rejected\|blocked, start: <ms>, duration: <s>, sim }` |
 | `messages` | `{ thread, addresses: [], type: in\|out, body, date: <ms>, read, sim, parts: [{type, file: <hash>, name}] }` |
-| `calendars` | `{ name, color, kind: own\|link\|holidays\|birthdays, url (links), refresh }` |
+| `calendars` | `{ name, color, kind: own\|household\|link\|ha\|holidays\|birthdays, url (links), refresh }` (each phone can show its own colour) |
 | `events` | `{ calendar, title, start: <ms>, end: <ms>, allDay, tz, location, notes, rrule, reminders: [<minutes before>] }` |
 | `notes` | `{ path: "Folder/Sub/Title.md", text, tags: [], pinned, locked, files: [<hash>] }` (locked notes: `text` is sealed on the phone) |
-| `todo` | `{ list, title, done, due: <ms>, notes, order, ha: <Home Assistant item uid> }` |
+| `todo` | `{ list, title, done, due: <ms>, notes, order, ha: <Home Assistant item uid> }`, or a list itself: `{ kind: "list", name, list, color }` |
+| `contacts` (family) | the household's: `{ name, phones: [], emails: [], notes, family: true }` |
 | `places` | `{ list, name, lat, lon, note, color }` |
 | `tracks` | `{ name, file: <hash of .gpx>, length, start }` |
 | `settings` | `{ app, values: {...} }` |

@@ -47,6 +47,8 @@ const I = {
   plus: ['M12 5v14M5 12h14'],
   down: ['M12 4v11M7 10l5 5 5-5M5 20h14'],
   phone: ['M7 3h10v18H7z', 'M11 18h2'],
+  user: [{ c: [12, 8, 4] }, 'M4 21c0-4 4-6 8-6s8 2 8 6'],
+  edit: ['M4 20h4L19 9l-4-4L4 16z'],
 };
 function logo(size = 34, color = '#2FBF71') {
   const s = document.createElementNS(SVG, 'svg');
@@ -141,11 +143,13 @@ async function api(method, path, body) {
 
 const state = { about: null, overview: null };
 const TABS = [
-  ['overview', 'Overview'], ['phones', 'Phones'], ['calendars', 'Calendars'], ['notes', 'Notes'], ['maps', 'Maps'],
+  ['overview', 'Overview'], ['users', 'Users'], ['calls', 'Calls'], ['messages', 'Messages'], ['contacts', 'Contacts'],
+  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['maps', 'Maps'],
   ['home-assistant', 'Home Assistant'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
 ];
 const tabNow = () => {
-  const t = location.hash.replace(/^#\/?/, '');
+  const t = location.hash.replace(/^#\/?/, '').split('?')[0];
+  if (t === 'phones') return 'users'; // the old Phones tab
   return TABS.some(([k]) => k === t) ? t : 'overview';
 };
 
@@ -158,7 +162,7 @@ function shell(content) {
         h('span', { class: 'logo' }, logo()),
         h('span', { class: 'brand-text' }, h('strong', {}, 'Plenty Connect'), h('span', {}, `${h_?.house ?? ''} · version ${h_?.version ?? ''}`)),
         h('span', { class: 'lockline' }, icon(I.lock, { size: 15 }), 'Encrypted connection and storage'),
-        h('button', { class: 'btn btn-accent', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a phone')),
+        h('button', { class: 'btn btn-accent', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a device')),
       h('nav', { class: 'tabs', 'aria-label': 'Sections' },
         TABS.map(([k, label]) => h('a', { class: 'tab', href: `#${k}`, 'aria-current': k === tab ? 'page' : null }, label)))));
   const main = h('main', { id: 'main', tabindex: '-1', class: 'fade' }, content);
@@ -291,15 +295,21 @@ function qrSvg(text) {
   s.append(bg, p);
   return s;
 }
+/** The two addresses, each on its own line, saying plainly when one isn't set. */
+function addressLines(a) {
+  return h('div', { class: 'addr' },
+    h('div', { class: 'addr-row' }, h('span', { class: 'addr-k' }, 'Local (at home)'), h('span', { class: 'addr-v' }, a.home ?? 'Not set')),
+    h('div', { class: 'addr-row' }, h('span', { class: 'addr-k' }, 'Public (away from home)'), h('span', { class: 'addr-v' }, a.away ?? 'Not set: syncs only at home')));
+}
 async function addPhone(personId) {
   const dlg = h('dialog', { 'aria-labelledby': 'qr-title' });
-  const body = h('div', { class: 'qr-wrap' }, h('h2', { id: 'qr-title' }, 'Add a phone'));
+  const body = h('div', { class: 'qr-wrap' }, h('h2', { id: 'qr-title' }, 'Add a device'));
   dlg.append(body);
   document.body.append(dlg);
   dlg.addEventListener('close', () => dlg.remove());
   dlg.showModal();
   const people = state.overview?.people ?? [];
-  const who = h('select', { 'aria-label': 'Whose phone is it?' }, h('option', { value: '' }, 'Someone new (they type their name)'), people.map((p) => h('option', { value: p.id, selected: p.id === personId ? true : null }, p.name)));
+  const who = h('select', { id: 'qr-who' }, h('option', { value: '' }, 'Someone new (they type their name)'), people.map((p) => h('option', { value: p.id, selected: p.id === personId ? true : null }, p.name)));
   const out = h('div', { class: 'qr-wrap' });
   const make = async () => {
     out.replaceChildren(h('p', { class: 'muted' }, 'Making a code…'));
@@ -315,92 +325,190 @@ async function addPhone(personId) {
       } }, 'Copy link');
       out.replaceChildren(
         h('div', { class: 'qr-box' }, qrSvg(r.link)),
-        h('p', {}, 'In a Plenty app, open Settings → Accounts and sync → Plenty Connect, and scan this.'),
-        h('p', { class: 'muted' }, `Works once, for 15 minutes. At home: ${r.addresses.home ?? 'not set'} · Away: ${r.addresses.away ?? 'not set'}`),
-        h('div', { class: 'actions' }, copy, h('button', { class: 'btn btn-small', onclick: make }, 'New code')),
+        h('p', {}, 'On the phone or tablet, open any Plenty app: Settings → Accounts and sync → Plenty Connect, and scan this. It can connect the other Plenty apps on that device at the same time.'),
+        addressLines(r.addresses),
+        h('p', { class: 'muted' }, r.person ? `Joins as ${r.person.name}. Works once, for 15 minutes.` : 'Works once, for 15 minutes.'),
+        h('div', { class: 'actions center' }, copy, h('button', { class: 'btn btn-small', onclick: make }, 'New code')),
         h('p', { class: 'link-text' }, r.link));
     } catch (e) {
       out.replaceChildren(message('error', e.message), e.code === 'address' ? h('a', { href: '#settings', onclick: () => dlg.close() }, 'Go to Settings') : null);
     }
   };
   who.addEventListener('change', make);
-  body.append(h('label', { class: 'field' }, 'Whose phone is it?', who), out, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Done'));
+  body.append(h('label', { class: 'field wide', for: 'qr-who' }, 'Whose device is it?', who), out, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Done'));
   make();
 }
 
 // ------------------------------------------------------------------ the tabs
-function phoneItem(d, people) {
-  const person = people.find((p) => p.id === d.person)?.name ?? 'Someone';
-  const fresh = d.synced && Date.now() - d.synced < 2 * 86400_000;
-  const apps = Object.entries(d.apps ?? {}).map(([a, v]) => h('span', { class: 'chip' }, `${APP_NAMES[a] ?? a}${v ? ' ' + v : ''}`));
-  return h('div', { class: 'item' },
-    h('div', { class: 'grow' }, h('span', { class: 'name' }, d.name), h('span', { class: 'muted' }, person)),
-    h('span', { class: 'grow' }, h('span', {}, h('span', { class: `dot ${fresh ? '' : 'warn'}` }), ' ', fresh ? 'Up to date' : 'Waiting', h('span', { class: 'muted' }, ` · synced ${ago(d.synced)}`))),
+const fresh = (t) => t && Date.now() - t < 2 * 86400_000;
+/** One device (a phone or tablet), with the Plenty apps on it. */
+function deviceItem(d, { actions = false } = {}) {
+  const apps = d.apps.map((a) => h('span', { class: 'chip', title: `Synced ${ago(a.synced)}` },
+    h('span', { class: `dot ${fresh(a.synced) ? '' : 'warn'}`, 'aria-hidden': 'true' }), `${APP_NAMES[a.app] ?? a.app ?? 'An app'}${a.version ? ' ' + a.version : ''}`,
+    h('span', { class: 'muted' }, ` · ${ago(a.synced)}`)));
+  const row = h('div', { class: 'item device' },
+    h('span', { class: 'ico', 'aria-hidden': 'true' }, icon(I.phone, { size: 20 })),
+    h('div', { class: 'grow' }, h('span', { class: 'name' }, d.name),
+      h('span', { class: 'muted' }, `${d.apps.length} app${d.apps.length === 1 ? '' : 's'} · ${fresh(d.synced) ? 'up to date' : 'waiting'} · last sync ${ago(d.synced)}`)),
     h('div', { class: 'chips' }, apps));
+  if (actions) {
+    row.append(h('div', { class: 'actions' },
+      h('button', { class: 'btn btn-small', onclick: async () => {
+        const name = prompt('New name for this device (every Plenty app on it)', d.name);
+        if (name) await act(() => api('PATCH', `/api/v1/web/devices/${d.id}`, { name }));
+      } }, 'Rename', h('span', { class: 'sr' }, ` ${d.name}`)),
+      h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+        if (!confirm(`Remove ${d.name}? Every Plenty app on it stops syncing. What it already shared stays on the server.`)) return;
+        await act(() => api('DELETE', `/api/v1/web/devices/${d.id}`));
+      } }, 'Remove', h('span', { class: 'sr' }, ` ${d.name}`))));
+  }
+  return row;
 }
+const deviceCount = (o) => o.users.reduce((n, u) => n + u.devices.length, 0);
 
 function overviewTab() {
   const o = state.overview;
-  const waiting = o.phones.filter((d) => !d.synced || Date.now() - d.synced > 2 * 86400_000).length;
-  const last = o.phones.reduce((a, d) => (d.synced && (!a || d.synced > a.synced) ? d : a), null);
+  const devices = o.users.flatMap((u) => u.devices.map((d) => ({ ...d, who: u.name })));
+  const waiting = devices.filter((d) => !fresh(d.synced)).length;
+  const last = devices.reduce((a, d) => (d.synced && (!a || d.synced > a.synced) ? d : a), null);
   const total = Object.values(o.counts).reduce((a, b) => a + b, 0);
+  const people = o.users.map((u) => h('div', { class: 'person' },
+    h('div', { class: 'person-head' },
+      h('span', { class: 'ico', 'aria-hidden': 'true' }, icon(I.user, { size: 20 })),
+      h('span', { class: 'name' }, u.name, u.id === o.me?.id ? ' (you)' : ''), u.admin ? h('span', { class: 'badge' }, 'ADMIN') : null,
+      h('span', { class: 'muted' }, u.devices.length ? `${u.devices.length} device${u.devices.length === 1 ? '' : 's'}` : 'No devices yet')),
+    u.devices.map((d) => deviceItem(d))));
   return [
     !o.addresses.home && !o.addresses.away ? message('note', 'Add the server\'s address at home and away from home in Settings, so phones can find it.') : null,
     h('div', { class: 'grid' },
-      stat('Phones', String(o.phones.length), o.phones.length ? `${o.phones.length - waiting} up to date, ${waiting} waiting` : 'None yet: tap Add a phone'),
-      stat('Last sync', ago(o.lastSync), last ? `From ${last.name}` : 'Nothing yet'),
+      stat('People', String(o.users.length), `${o.users.filter((u) => u.admin).length} admin${o.users.filter((u) => u.admin).length === 1 ? '' : 's'}`),
+      stat('Devices', String(devices.length), devices.length ? `${devices.length - waiting} up to date, ${waiting} waiting` : 'None yet: tap Add a device'),
+      stat('Last sync', ago(o.lastSync), last ? `From ${last.name} (${last.who})` : 'Nothing yet'),
       stat('Items', total.toLocaleString(), 'Contacts, calls, texts, notes and more'),
       stat('Storage', size(o.storage.files + o.storage.records), 'Pictures and attachments are most of it')),
-    card('Phones in this household', o.phones.length ? o.phones.map((d) => phoneItem(d, o.people)) : h('p', { class: 'empty' }, 'No phones yet. Tap Add a phone and scan the code with a Plenty app.'), { right: h('a', { href: '#phones' }, 'Manage') }),
+    card('People and devices', devices.length || o.users.length ? h('div', {}, people) : h('p', { class: 'empty' }, 'No devices yet. Tap Add a device and scan the code with a Plenty app.'), { right: h('a', { href: '#users' }, 'Manage') }),
   ];
 }
 
-function phonesTab() {
+async function usersTab() {
   const o = state.overview;
-  const list = o.phones.map((d) => {
-    const row = phoneItem(d, o.people);
-    row.append(h('div', { class: 'actions' },
-      h('button', { class: 'btn btn-small', onclick: async () => {
-        const name = prompt('New name for this phone', d.name);
-        if (!name) return;
-        await act(() => api('PATCH', `/api/v1/web/phones/${d.id}`, { name }));
-      } }, 'Rename', h('span', { class: 'sr' }, ` ${d.name}`)),
-      h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
-        if (!confirm(`Remove ${d.name}? It stops syncing. What it already shared stays on the server.`)) return;
-        await act(() => api('DELETE', `/api/v1/web/phones/${d.id}`));
-      } }, 'Remove', h('span', { class: 'sr' }, ` ${d.name}`))));
-    return row;
-  });
-  const people = o.people.map((p) => h('div', { class: 'item' },
-    h('div', { class: 'grow' }, h('span', { class: 'name' }, p.name, p.id === o.me?.id ? ' (you)' : ''),
-      h('span', { class: 'muted' }, `${o.phones.filter((d) => d.person === p.id).length} phone(s)${p.admin ? ' · admin' : ''}${p.admin && !p.hasPassphrase ? ' · signs in with their phone' : ''}`)),
-    h('div', { class: 'actions' },
-      h('button', { class: 'btn btn-small', onclick: () => addPhone(p.id) }, 'Add a phone for ', p.name),
+  const { users } = await api('GET', '/api/v1/web/users');
+  const blocks = users.map((p) => {
+    const you = p.id === o.me?.id;
+    const acts = h('div', { class: 'actions' },
+      h('button', { class: 'btn btn-small btn-primary', onclick: () => addPhone(p.id) }, icon(I.plus, { size: 16 }), 'Add a device', h('span', { class: 'sr' }, ` for ${p.name}`)),
       h('button', { class: 'btn btn-small', onclick: async () => {
         const name = prompt('New name', p.name);
-        if (!name) return;
-        await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { name }));
+        if (name) await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { name }));
       } }, 'Rename', h('span', { class: 'sr' }, ` ${p.name}`)),
-      p.id === o.me?.id ? null : h('button', { class: 'btn btn-small', onclick: async () => {
-        if (!p.admin && !confirm(`Make ${p.name} an admin? Admins can open this page and change everything on the server, from here or from their phone.`)) return;
+      !you ? h('button', { class: 'btn btn-small', onclick: async () => {
+        if (!p.admin && !confirm(`Make ${p.name} an admin? Admins can open this page and change everything on the server, from here or from their phone, and look after the household's calendars, notes, lists and contacts.`)) return;
         await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { admin: !p.admin }));
-      } }, p.admin ? 'Stop being admin' : 'Make admin', h('span', { class: 'sr' }, ` ${p.name}`)),
-      p.admin && p.id !== o.me?.id ? h('button', { class: 'btn btn-small', onclick: async () => {
+      } }, p.admin ? 'Stop being admin' : 'Make admin', h('span', { class: 'sr' }, ` ${p.name}`)) : null,
+      p.admin && !you ? h('button', { class: 'btn btn-small', onclick: async () => {
         const pass = prompt(`A passphrase for ${p.name} to sign in to this page with their name (at least 12 characters). Tell them in person.`);
-        if (!pass) return;
-        await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { passphrase: pass }));
+        if (pass) await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { passphrase: pass }));
       } }, 'Set passphrase', h('span', { class: 'sr' }, ` for ${p.name}`)) : null,
-      p.id === o.me?.id ? null : h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
-        if (!confirm(`Take ${p.name} off the server? Their phones stop syncing, and everything they own goes from the server and from other phones (their own phones keep their copy). Download their data first if you want it (Download, Whose).`)) return;
+      h('a', { class: 'btn btn-small', href: `#download?person=${encodeURIComponent(p.id)}` }, icon(I.down, { size: 16 }), 'Download their data', h('span', { class: 'sr' }, ` (${p.name})`)),
+      !you ? h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+        if (!confirm(`Take ${p.name} off the server? Their devices stop syncing, and everything they own goes from the server and from other phones (their own phones keep their copy). The household's things stay. Download their data first if you want it.`)) return;
         await act(() => api('DELETE', `/api/v1/web/people/${p.id}`));
-      } }, 'Remove', h('span', { class: 'sr' }, ` ${p.name}`)))));
+      } }, 'Remove', h('span', { class: 'sr' }, ` ${p.name}`)) : null);
+    const facts = [p.admin ? 'Admin' : 'Member', p.admin && !p.hasPassphrase ? 'signs in with their phone' : null,
+      p.homeAssistant == null ? null : p.homeAssistant ? 'Home Assistant: yes' : 'Home Assistant: no', `on the server since ${ago(p.added)}`].filter(Boolean).join(' · ');
+    return h('section', { class: 'card' },
+      h('div', { class: 'card-head' },
+        h('div', { class: 'head-title' }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icon(I.user, { size: 22 })),
+          h('div', {}, h('h2', {}, p.name, you ? ' (you)' : ''), h('p', {}, facts))),
+        acts),
+      p.devices.length ? p.devices.map((d) => deviceItem(d, { actions: true })) : h('p', { class: 'empty' }, `No devices yet. Tap Add a device and scan the code on ${p.name}'s phone or tablet.`));
+  });
   return [
-    card('Phones', list.length ? list : h('p', { class: 'empty' }, 'No phones yet.'), { right: h('button', { class: 'btn btn-primary', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a phone') }),
-    card('People', people, { sub: 'Each person\'s phones share their things. People choose what to share with the household. Admins can open this page (with their name and passphrase, or their phone) and do everything here from the Plenty Connect app.' }),
+    h('div', { class: 'bar' },
+      h('p', { class: 'muted grow' }, 'Each person, with each of their phones and tablets once, and the Plenty apps on it. Everyone\'s devices share their things. Admins can open this page and look after the household\'s things.'),
+      h('button', { class: 'btn', onclick: async () => {
+        const name = prompt('Their name');
+        if (name) await act(() => api('POST', '/api/v1/web/people', { name }));
+      } }, icon(I.user, { size: 18 }), 'Add a person'),
+      h('button', { class: 'btn btn-primary', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a device')),
+    ...blocks,
   ];
 }
 
-async function listTab(title, colls, { sub, emptyText, groupWord }) {
+// ------------------------------------------------------------------ sharing, the same words everywhere
+const SHARES = [['private', 'Only admins'], ['household:view', 'Everyone in the household (view only)'], ['household', 'Everyone in the household (can change)'], ['people', 'Pick people…']];
+/** A share picker: the three usual choices, or picked people (view only or can change). value() gives the share. */
+function sharePicker(cur = 'household:view', id = 'share') {
+  const people = state.overview?.people ?? [];
+  const isPeople = cur.startsWith('people:');
+  const sel = h('select', { id, name: 'share' }, SHARES.map(([v, t]) => h('option', { value: v, selected: (isPeople ? v === 'people' : v === cur) ? true : null }, t)));
+  const picked = new Set(isPeople ? cur.replace(/:view$/, '').slice(7).split(',') : []);
+  const view = h('input', { type: 'checkbox', id: `${id}-view`, checked: !isPeople || cur.endsWith(':view') ? true : null });
+  const boxes = people.map((p) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: p.id, checked: picked.has(p.id) ? true : null }), ` ${p.name}`));
+  const more = h('div', { class: 'pick', hidden: !isPeople }, h('div', { class: 'checks' }, boxes), h('label', { class: 'check' }, view, ' View only (they can\'t change it)'));
+  sel.addEventListener('change', () => { more.hidden = sel.value !== 'people'; });
+  const wrap = h('div', { class: 'field wide' }, h('label', { for: id }, 'Who can see it'), sel, more);
+  wrap.value = () => {
+    if (sel.value !== 'people') return sel.value;
+    const ids = [...more.querySelectorAll('.checks input:checked')].map((i) => i.value);
+    if (!ids.length) throw Object.assign(new Error('Pick at least one person, or another choice.'), { code: 'share' });
+    return `people:${ids.join(',')}${view.checked ? ':view' : ''}`;
+  };
+  return wrap;
+}
+
+// ------------------------------------------------------------------ the household's own things
+const KINDS = {
+  calendars: { one: 'calendar', title: 'New household calendar', fields: (d) => [field('Name', 'name', { value: d.name ?? '', hint: 'Like "Family" or "Bins".' }), colourField(d.color ?? '#3A8F5C', 'Everyone sees this colour to start with, and can change it on their own phone.')] },
+  todo: { one: 'list', title: 'New household to-do list', fields: (d) => [field('Name', 'name', { value: d.name ?? '', hint: 'Like "Groceries" or "Weekend jobs".' }), colourField(d.color ?? '#2FBF71', 'Shown next to the list in Plenty To Do.')] },
+  notes: { one: 'note', title: 'New household note', fields: (d) => [field('Title', 'title', { value: d.title ?? '', hint: 'In Plenty Notes, it\'s in the Household folder.' }), textArea('Note', 'text', d.text ?? '')] },
+  contacts: { one: 'contact', title: 'New family contact', fields: (d) => [field('Name', 'name', { value: d.name ?? '' }), field('Phone numbers', 'phones', { value: (d.phones ?? []).join(', '), hint: 'Separate more than one with commas.' }), field('Email addresses', 'emails', { value: (d.emails ?? []).join(', ') }), textArea('Notes', 'notes', d.notes ?? '')] },
+};
+function colourField(v, hint) {
+  return h('label', { class: 'field', for: 'f-color' }, 'Colour', h('input', { id: 'f-color', name: 'color', type: 'color', value: v }), h('span', { class: 'hint' }, hint));
+}
+function textArea(label, name, v) {
+  return h('label', { class: 'field wide', for: `f-${name}` }, label, h('textarea', { id: `f-${name}`, name, rows: 8, text: v }));
+}
+const listOf = (v) => String(v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+/** Make or change one of the household's things, in a dialog. */
+async function itemDialog(coll, id) {
+  const k = KINDS[coll];
+  let cur = { data: {}, share: coll === 'notes' || coll === 'todo' ? 'household' : 'household:view' };
+  if (id) cur = await api('GET', `/api/v1/web/items/${coll}/${id}`);
+  const dlg = h('dialog', { 'aria-labelledby': 'item-title', class: 'wide' });
+  const err = h('div');
+  const share = sharePicker(cur.share, 'item-share');
+  const form = h('form', { class: 'card-body', novalidate: true },
+    h('h2', { id: 'item-title' }, id ? `Change ${cur.data.name ?? cur.data.title ?? 'this'}` : k.title),
+    h('div', { class: 'form' }, k.fields(cur.data), share),
+    h('p', { class: 'muted' }, 'It belongs to the household: every admin can change, rename, delete or re-share it, and it stays if an admin leaves.'),
+    err,
+    h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, id ? 'Save' : 'Make it'), h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel')));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    err.replaceChildren();
+    try {
+      const f = form.elements;
+      const body = { share: share.value() };
+      for (const n of ['name', 'title', 'text', 'color', 'notes']) if (f[n]) body[n] = f[n].value;
+      if (f.phones) body.phones = listOf(f.phones.value);
+      if (f.emails) body.emails = listOf(f.emails.value);
+      await api(id ? 'PATCH' : 'POST', `/api/v1/web/items/${coll}${id ? `/${id}` : ''}`, body);
+      dlg.close();
+      await route();
+    } catch (ex) {
+      err.replaceChildren(message('error', ex.message));
+    }
+  });
+  dlg.append(form);
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+  form.querySelector('input')?.focus();
+}
+
+async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) {
   const parts = [];
   for (const [coll, heading] of colls) {
     let items = [];
@@ -410,31 +518,41 @@ async function listTab(title, colls, { sub, emptyText, groupWord }) {
       parts.push(message('error', e.message));
       continue;
     }
-    const rows = items.map((it) => h('div', { class: 'item' },
-      h('div', { class: 'grow' },
-        h('span', { class: 'name' }, it.color ? h('span', { class: 'dot', 'aria-hidden': 'true', style: null, ref: null }) : null, ' ', it.label || '(no name)', it.locked ? ' ' : null, it.locked ? h('span', { class: 'badge' }, 'LOCKED') : null),
-        it.group ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null),
-      h('span', { class: 'grow muted' }, `${it.owner} · ${it.share}${it.view ? ' · view only' : ''}`),
-      h('span', { class: 'muted' }, ago(it.updated))));
-    rows.forEach((r, i) => {
-      const dot = r.querySelector('.dot');
-      if (dot && items[i].color) dot.style.background = items[i].color;
+    if (make && coll === make) items = items.filter((it) => !(coll === 'calendars' && it.kind === 'link'));
+    if (keep) items = items.filter(keep);
+    const rows = items.map((it) => {
+      const dot = it.color ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null;
+      if (dot) dot.style.background = it.color;
+      const mine = make === coll && it.household;
+      return h('div', { class: 'item' },
+        h('div', { class: 'grow' },
+          h('span', { class: 'name' }, dot, it.label || '(no name)', it.locked ? h('span', { class: 'badge' }, 'LOCKED') : null, it.household ? h('span', { class: 'badge' }, 'HOUSEHOLD') : null),
+          it.group && !it.household ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null),
+        h('div', { class: 'grow' }, h('span', {}, it.share), h('span', { class: 'muted' }, `${it.owner} · changed ${ago(it.updated)}`)),
+        mine ? h('div', { class: 'actions' },
+          h('button', { class: 'btn btn-small', onclick: () => itemDialog(coll, it.id) }, icon(I.edit, { size: 16 }), 'Change', h('span', { class: 'sr' }, ` ${it.label}`)),
+          h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+            const what = coll === 'calendars' ? ' and its events' : coll === 'todo' ? ' and its to-dos' : '';
+            if (!confirm(`Delete ${it.label}${what}? It goes from every phone.`)) return;
+            await act(() => api('DELETE', `/api/v1/web/items/${coll}/${it.id}`));
+          } }, 'Delete', h('span', { class: 'sr' }, ` ${it.label}`))) : null);
     });
-    parts.push(card(heading, rows.length ? rows : h('p', { class: 'empty' }, emptyText), { sub }));
+    const right = make === coll ? h('button', { class: 'btn btn-primary btn-small', onclick: () => itemDialog(coll) }, icon(I.plus, { size: 16 }), `New ${KINDS[coll].one}`) : null;
+    parts.push(card(heading, rows.length ? rows : h('p', { class: 'empty' }, emptyText), { sub, right }));
   }
   return parts;
 }
 
-
 function downloadTab() {
   const o = state.overview;
-  const who = h('select', { 'aria-label': 'Whose data' }, h('option', { value: '*' }, 'Everyone'), o.people.map((p) => h('option', { value: p.id }, p.name)));
+  const want = new URLSearchParams(location.hash.split('?')[1] ?? '').get('person');
+  const who = h('select', { id: 'dl-who' }, h('option', { value: '*' }, 'Everyone'), o.people.map((p) => h('option', { value: p.id, selected: p.id === want ? true : null }, p.name)));
   const buttons = Object.entries(o.collections).map(([coll, name]) => h('button', { class: 'btn', onclick: () => {
     const q = who.value === '*' ? '' : `?person=${encodeURIComponent(who.value)}`;
     location.href = `/api/v1/web/download/${coll}${q}`;
   } }, icon(I.down, { size: 18 }), h('span', {}, name, h('span', { class: 'sr' }, ', '), h('span', { class: 'muted' }, ` · ${COLL_FILE[coll] ?? '.json file'}`))));
   return [card('Download your data', h('div', { class: 'card-body' },
-    h('label', { class: 'field' }, 'Whose data', who),
+    h('label', { class: 'field wide', for: 'dl-who' }, 'Whose data', who),
     h('div', { class: 'actions' }, buttons),
     h('p', { class: 'muted' }, 'Files go straight to this computer. Locked notes are left out.')))];
 }
@@ -565,6 +683,7 @@ async function haTab() {
           await api('DELETE', '/api/v1/web/ha');
           route();
         } }, 'Disconnect'))), { sub: 'Syncs every minute. Due dates sync; reminders and repeats stay on each phone.' }),
+    haAccessCard(st),
     card('To-do lists', h('div', {},
       h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'ha-auto' }, 'Add new lists by themselves'), h('span', { class: 'muted' }, 'New Home Assistant to-do lists appear in Plenty To Do')),
         switchBtn('ha-auto', st.auto, async () => {
@@ -587,6 +706,27 @@ async function haTab() {
         }))) : [h('p', { class: 'empty' }, 'No calendars yet: press Sync now.')]) : [])),
       { sub: 'A month back to a year ahead, read every minute. Calendars Home Assistant can change (Local Calendar, CalDAV) can be changed from Plenty Calendar too; the ones it can only read (holidays, Google and others) stay view-only. Notes don\'t sync with Home Assistant: it has no notes.' }),
   ];
+}
+
+/** Who gets Home Assistant: everyone, or the people picked (and whether new people get it). */
+function haAccessCard(st) {
+  const a = st.access ?? { everyone: true, people: [], newUsers: true };
+  const people = state.overview?.people ?? [];
+  const save = (x) => act(() => api('PATCH', '/api/v1/web/ha', { access: x }));
+  const rows = [
+    h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'ha-all' }, 'Everyone in the household'), h('span', { class: 'muted' }, 'Turn off to pick who gets Home Assistant\'s lists and calendars')),
+      switchBtn('ha-all', a.everyone, () => save({ everyone: !a.everyone, people: a.everyone && !a.people.length ? people.map((p) => p.id) : a.people }))),
+  ];
+  if (!a.everyone) {
+    for (const p of people) {
+      const on = a.people.includes(p.id);
+      rows.push(h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: `ha-p-${p.id}` }, p.name), h('span', { class: 'muted' }, on ? 'Has Home Assistant' : 'Doesn\'t see Home Assistant\'s lists or calendars')),
+        switchBtn(`ha-p-${p.id}`, on, () => save({ people: on ? a.people.filter((x) => x !== p.id) : [...a.people, p.id] }))));
+    }
+    rows.push(h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: 'ha-new' }, 'New people get access'), h('span', { class: 'muted' }, 'Someone added to the server gets Home Assistant straight away')),
+      switchBtn('ha-new', a.newUsers, () => save({ newUsers: !a.newUsers }))));
+  }
+  return card('Who gets Home Assistant', h('div', {}, rows), { sub: 'Taking it away takes Home Assistant\'s lists and calendars off that person\'s phones.' });
 }
 
 // ------------------------------------------------------------------ backups
@@ -711,7 +851,7 @@ async function linksCard() {
 
 // ------------------------------------------------------------------ calendars (with links the server subscribes to)
 async function calendarsTab() {
-  const parts = await listTab('Calendars', [['calendars', 'Calendars on this server']], { sub: 'Shared calendars and subscribed links. Phones can subscribe to any calendar shared with them.', emptyText: 'No calendars yet. They show up once Plenty Calendar syncs, or add a link below.', groupWord: 'Group' });
+  const parts = await listTab('Calendars', [['calendars', 'Calendars on this server']], { make: 'calendars', sub: 'The household\'s calendars (every admin can change them) and the ones people share. Each person can pick their own colour for any calendar on their phone.', emptyText: 'No calendars yet. Tap New calendar, or they show up once Plenty Calendar syncs.', groupWord: 'Group' });
   const err = h('div');
   const f = h('form', { class: 'card-body', novalidate: true },
     h('div', { class: 'form' },
@@ -736,6 +876,27 @@ async function calendarsTab() {
   return parts;
 }
 
+// ------------------------------------------------------------------ to-do lists
+/** The household's lists (made here), and every other list people sync, with how many to-dos are on each. */
+async function todoTab() {
+  const [made] = await listTab('To-do lists', [['todo', 'Household lists']], { make: 'todo', keep: (it) => it.kind === 'list', sub: 'Lists the household owns: they show in Plenty To Do for everyone they\'re shared with, and every admin can change them.', emptyText: 'No household lists yet. Tap New list.' });
+  const { items } = await api('GET', '/api/v1/web/list/todo');
+  const lists = new Map();
+  for (const it of items) {
+    if (it.kind === 'list') continue;
+    const name = it.group || 'To do';
+    const k = `${name}\n${it.share}`;
+    if (!lists.has(k)) lists.set(k, { name, share: it.share, owner: it.owner, n: 0, updated: 0 });
+    const l = lists.get(k);
+    l.n++;
+    l.updated = Math.max(l.updated, it.updated ?? 0);
+  }
+  const rows = [...lists.values()].sort((a, b) => a.name.localeCompare(b.name)).map((l) => h('div', { class: 'item' },
+    h('div', { class: 'grow' }, h('span', { class: 'name' }, l.name), h('span', { class: 'muted' }, `${l.n} to-do${l.n === 1 ? '' : 's'}`)),
+    h('div', { class: 'grow' }, h('span', {}, l.share), h('span', { class: 'muted' }, `${l.owner} · changed ${ago(l.updated)}`))));
+  return [made, card('All lists', rows.length ? rows : h('p', { class: 'empty' }, 'No to-dos yet. They show up once Plenty To Do syncs.'), { sub: 'Every list with to-dos on the server, and who they\'re shared with. Lists from Home Assistant are set on the Home Assistant tab.' })];
+}
+
 // ------------------------------------------------------------------ routing
 async function act(fn) {
   try {
@@ -753,9 +914,13 @@ async function route() {
   const tab = tabNow();
   let content;
   switch (tab) {
-    case 'phones': content = phonesTab(); break;
+    case 'users': content = await usersTab(); break;
+    case 'calls': content = await listTab('Calls', [['calls', 'Call history']], { sub: 'Calls people sync from Plenty Talk or Plenty Phone. Only who has them and who they\'re shared with show here.', emptyText: 'No calls yet. They show up once Plenty Talk or Plenty Phone syncs calls.', groupWord: 'Number' }); break;
+    case 'messages': content = await listTab('Messages', [['messages', 'Text messages']], { sub: 'Texts people sync from Plenty Talk or Plenty Messages.', emptyText: 'No messages yet. They show up once Plenty Talk or Plenty Messages syncs texts.', groupWord: 'Conversation' }); break;
+    case 'contacts': content = await listTab('Contacts', [['contacts', 'Contacts']], { make: 'contacts', sub: 'Family contacts belong to the household and show in Plenty Talk and Plenty Contacts on everyone\'s phone they\'re shared with. People\'s own contacts show too, if they sync them.', emptyText: 'No contacts yet. Tap New contact to add one for the whole family.', groupWord: 'Group' }); break;
     case 'calendars': content = await calendarsTab(); break;
-    case 'notes': content = await listTab('Notes', [['notes', 'Notes on this server']], { sub: 'Stored as plain .md files, the same as on the phones. Locked notes stay locked here.', emptyText: 'No notes yet. They show up once Plenty Notes syncs.', groupWord: 'Folder' }); break;
+    case 'notes': content = await listTab('Notes', [['notes', 'Notes on this server']], { make: 'notes', sub: 'Household notes are in a Household folder in Plenty Notes. Locked notes stay locked here.', emptyText: 'No notes yet. Tap New note, or they show up once Plenty Notes syncs.', groupWord: 'Folder' }); break;
+    case 'todo': content = await todoTab(); break;
     case 'maps': content = await mapsTab(); break;
     case 'home-assistant': content = await haTab(); break;
     case 'backups': content = await backupsTab(); break;

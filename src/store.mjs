@@ -45,6 +45,12 @@ export function parseShare(share) {
   if (s.startsWith('people:')) return { kind: 'people', view, people: s.slice(7).split(',').filter(Boolean) };
   return { kind: 'private', view: false, people: [] };
 }
+/**
+ * Things the household owns rather than one person (calendars, notes, to-do lists and family contacts made on the
+ * server's web page or by an admin): every admin can change, rename, delete and re-share them, and they stay when
+ * an admin is taken off the server. Others get what the share says.
+ */
+export const HOUSEHOLD = 'household';
 /** Collections whose old versions are kept (Notes: roll a note back to how it was). */
 export const HISTORY = new Set(['notes']);
 export const isCollection = (c) => Object.prototype.hasOwnProperty.call(COLLECTIONS, c);
@@ -128,6 +134,8 @@ CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, made INTEGER NOT NUL
 CREATE TABLE IF NOT EXISTS log (ts INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT);
 CREATE TABLE IF NOT EXISTS versions (coll TEXT NOT NULL, id TEXT NOT NULL, rev INTEGER NOT NULL, saved INTEGER NOT NULL, by TEXT, data BLOB NOT NULL, PRIMARY KEY (coll, id, rev));
 CREATE TABLE IF NOT EXISTS nonces (k TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS hidden (coll TEXT NOT NULL, id TEXT NOT NULL, person TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (coll, id, person));
+CREATE INDEX IF NOT EXISTS hidden_rev ON hidden (rev);
 CREATE TABLE IF NOT EXISTS phone_backups (id TEXT PRIMARY KEY, device TEXT NOT NULL, app TEXT NOT NULL, made INTEGER NOT NULL, size INTEGER NOT NULL, name TEXT);
 `;
 
@@ -144,6 +152,8 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
   const hasColumn = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   if (!hasColumn('people', 'pass')) db.exec('ALTER TABLE people ADD COLUMN pass TEXT');
   if (!hasColumn('sessions', 'person')) db.exec('ALTER TABLE sessions ADD COLUMN person TEXT');
+  // 0.6: a phone's apps are grouped as one device (the same Android ID, hashed with this server's id)
+  if (!hasColumn('devices', 'grp')) db.exec('ALTER TABLE devices ADD COLUMN grp TEXT');
 
   const meta = {
     get(k, d = null) {
@@ -174,14 +184,24 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     }
   };
 
+  // 0.6: calendar links made on the web page belong to the household (they stayed with whoever set the server up,
+  // and went if that person was taken off). Their events go with them.
+  if (!meta.get('household-links', false)) {
+    db.exec("UPDATE records SET owner = 'household' WHERE coll = 'calendars' AND id LIKE 'cal\\_%' ESCAPE '\\' AND by = 'web'");
+    db.exec("UPDATE records SET owner = 'household' WHERE coll = 'events' AND by = 'link'");
+    meta.set('household-links', true);
+  }
+  const isAdmin = (person) => !!db.prepare('SELECT admin FROM people WHERE id = ?').get(person)?.admin;
+  /** Does this person own it? Its owner does; for the household's things, every admin does. */
+  const owns = (person, owner) => owner === person || (owner === HOUSEHOLD && isAdmin(person));
   /** Can this person see a record shared this way? (See parseShare.) */
   const canSee = (person, owner, share) => {
-    if (owner === person) return true;
+    if (owns(person, owner)) return true;
     const s = parseShare(share);
     return s.kind === 'household' || (s.kind === 'people' && s.people.includes(person));
   };
-  /** Can this person change it? The owner always; others only if it isn't shared view-only. */
-  const canEdit = (person, owner, share) => owner === person || (canSee(person, owner, share) && !parseShare(share).view);
+  /** Can this person change it? Its owners always; others only if it isn't shared view-only. */
+  const canEdit = (person, owner, share) => owns(person, owner) || (canSee(person, owner, share) && !parseShare(share).view);
 
   const S = {
     db,
@@ -196,6 +216,8 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     tx,
     canSee,
     canEdit,
+    owns,
+    isAdmin,
     close: () => db.close(),
 
     // ---- the household ----
@@ -271,6 +293,7 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
         S.removeDevice(d);
       }
       db.prepare('DELETE FROM invites WHERE person = ?').run(id);
+      db.prepare('DELETE FROM hidden WHERE person = ?').run(id);
       S.dropSessionsOf(id);
       db.prepare('DELETE FROM people WHERE id = ?').run(id);
       return { records: owned.length, phones: devs.length };
@@ -284,17 +307,28 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const d = db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
       return d ? { ...d, apps: JSON.parse(d.apps) } : null;
     },
-    addDevice({ person, name, pub, app, version }) {
+    /** [grp]: the phone's group (its Android ID, which every Plenty app on it shares), hashed with this server's id. */
+    addDevice({ person, name, pub, app, version, grp = null }) {
       const id = newId('dev', 9);
-      db.prepare('INSERT INTO devices (id, person, name, pub, app, version, apps, added) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, person, name, pub, app ?? null, version ?? null, JSON.stringify(app ? { [app]: version ?? null } : {}), now());
+      db.prepare('INSERT INTO devices (id, person, name, pub, app, version, apps, added, grp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, person, name, pub, app ?? null, version ?? null, JSON.stringify(app ? { [app]: version ?? null } : {}), now(), grp);
+      // the phone already has a name here (another of its apps joined first): use that one
+      const named = grp ? db.prepare('SELECT name FROM devices WHERE grp = ? AND person = ? AND id != ? AND removed IS NULL ORDER BY added LIMIT 1').get(grp, person, id) : null;
+      if (named) db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(named.name, id);
       return S.device(id);
     },
-    touchDevice(id, { ip, app, version, synced } = {}) {
+    touchDevice(id, { ip, app, version, synced, grp } = {}) {
       const d = S.device(id);
       if (!d) return;
       const apps = { ...d.apps };
       if (app) apps[app] = version ?? apps[app] ?? null;
-      db.prepare('UPDATE devices SET seen = ?, ip = COALESCE(?, ip), app = COALESCE(?, app), version = COALESCE(?, version), apps = ?, synced = COALESCE(?, synced) WHERE id = ?').run(now(), ip ?? null, app ?? null, version ?? null, JSON.stringify(apps), synced ?? null, id);
+      db.prepare('UPDATE devices SET seen = ?, ip = COALESCE(?, ip), app = COALESCE(?, app), version = COALESCE(?, version), apps = ?, synced = COALESCE(?, synced), grp = COALESCE(grp, ?) WHERE id = ?').run(now(), ip ?? null, app ?? null, version ?? null, JSON.stringify(apps), synced ?? null, grp ?? null, id);
+    },
+    /** A device's apps: this one, and every other app on the same phone. */
+    sameDevice(id) {
+      const d = S.device(id);
+      if (!d) return [];
+      if (!d.grp) return [d];
+      return db.prepare('SELECT * FROM devices WHERE grp = ? AND person = ? AND removed IS NULL ORDER BY added').all(d.grp, d.person).map((x) => ({ ...x, apps: JSON.parse(x.apps) }));
     },
     renameDevice(id, name) {
       db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(name, id);
@@ -329,17 +363,41 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       return JSON.parse(open(key, row.data, `${row.coll}/${row.id}`).toString('utf8'));
     },
     /** Writes one record (the caller has checked it may). Returns the new rev. */
-    putRecord({ coll, id, owner, share, deleted, data, by }) {
-      if (HISTORY.has(coll)) {
-        const prev = db.prepare('SELECT rev, by, data FROM records WHERE coll = ? AND id = ? AND deleted = 0').get(coll, id);
-        if (prev?.data) db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)').run(coll, id, prev.rev, now(), prev.by, prev.data);
+    /**
+     * Writes one record (the caller has checked it may). Returns the new rev. [keep]: keep the old copy in its
+     * versions even where the collection doesn't keep history (a change that won over someone else's).
+     * Anyone who could see it before and can't now is told it's gone from their phones (the hidden table).
+     */
+    putRecord({ coll, id, owner, share, deleted, data, by, keep = false }) {
+      const prev = db.prepare('SELECT owner, share, rev, by, data, deleted FROM records WHERE coll = ? AND id = ?').get(coll, id);
+      if ((HISTORY.has(coll) || keep) && prev?.data && !prev.deleted) {
+        db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)').run(coll, id, prev.rev, now(), prev.by, prev.data);
       }
       const rev = nextRev();
       const blob = deleted ? null : seal(key, Buffer.from(JSON.stringify(data)), `${coll}/${id}`);
       db.prepare(`INSERT INTO records (coll, id, owner, share, rev, deleted, updated, by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(coll, id) DO UPDATE SET share = excluded.share, rev = excluded.rev, deleted = excluded.deleted, updated = excluded.updated, by = excluded.by, data = excluded.data`)
+        ON CONFLICT(coll, id) DO UPDATE SET owner = excluded.owner, share = excluded.share, rev = excluded.rev, deleted = excluded.deleted, updated = excluded.updated, by = excluded.by, data = excluded.data`)
         .run(coll, id, owner, share, rev, deleted ? 1 : 0, now(), by ?? null, blob);
+      if (prev && !prev.deleted && !deleted && (prev.share !== share || prev.owner !== owner)) {
+        for (const p of db.prepare('SELECT id FROM people').all()) {
+          if (canSee(p.id, prev.owner, prev.share) && !canSee(p.id, owner, share)) {
+            db.prepare('INSERT INTO hidden (coll, id, person, rev) VALUES (?, ?, ?, ?) ON CONFLICT(coll, id, person) DO UPDATE SET rev = excluded.rev').run(coll, id, p.id, rev);
+          }
+        }
+      }
+      // anyone it was taken from earlier: still gone (moves to this rev, so a phone that missed it still hears), or back
+      for (const h of db.prepare('SELECT person FROM hidden WHERE coll = ? AND id = ? AND rev < ?').all(coll, id, rev)) {
+        if (!deleted && canSee(h.person, owner, share)) db.prepare('DELETE FROM hidden WHERE coll = ? AND id = ? AND person = ?').run(coll, id, h.person);
+        else db.prepare('UPDATE hidden SET rev = ? WHERE coll = ? AND id = ? AND person = ?').run(rev, coll, id, h.person);
+      }
       return rev;
+    },
+    /** Shares a record another way (same data), so phones that can't see it any more drop it. */
+    reshare(coll, id, share, owner) {
+      const r = S.getRecord(coll, id);
+      if (!r || r.deleted) return null;
+      if (r.share === share && (owner == null || r.owner === owner)) return r.rev;
+      return S.putRecord({ coll, id, owner: owner ?? r.owner, share, deleted: false, data: S.readData(r), by: r.by });
     },
     /** Changes after `since` that this person can see, in the given collections, oldest first. */
     changes(person, colls, since, limit = 500) {
@@ -350,7 +408,12 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       let last = since;
       for (const r of rows.slice(0, limit)) {
         last = r.rev;
-        if (person !== '*' && !canSee(person, r.owner, r.share)) continue;
+        if (person !== '*' && !canSee(person, r.owner, r.share)) {
+          // it was shared with them and isn't now: their phones drop it
+          const h = db.prepare('SELECT rev FROM hidden WHERE coll = ? AND id = ? AND person = ?').get(r.coll, r.id, person);
+          if (h && h.rev === r.rev) out.push({ c: r.coll, id: r.id, rev: r.rev, owner: r.owner, share: r.share, deleted: true, updated: r.updated, data: null, gone: 'unshared' });
+          continue;
+        }
         out.push({ c: r.coll, id: r.id, rev: r.rev, owner: r.owner, share: r.share, deleted: !!r.deleted, updated: r.updated, data: r.deleted ? null : JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8')) });
       }
       return { changes: out, until: last, more };

@@ -81,6 +81,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 20px 48px; display: flex
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .card-head { padding: 16px 18px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
 .card-head p { color: var(--muted); font-size: 0.85rem; }
+.card-head > div:first-child { flex: 1 1 360px; min-width: 0; }
 .card-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .stat { padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; }
 .stat .label, .label { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; color: var(--faint); text-transform: uppercase; }
@@ -112,11 +113,12 @@ main { max-width: 1200px; margin: 0 auto; padding: 24px 20px 48px; display: flex
 .btn-small { min-height: 36px; padding: 0 12px; font-size: 0.85rem; }
 .btn[disabled] { opacity: 0.55; cursor: not-allowed; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-label.field { display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; font-weight: 700; color: var(--faint); flex: 1 1 260px; }
+label.field { display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; font-weight: 700; color: var(--faint); flex: none; }
+.form > label.field, .form > .field { flex: 1 1 260px; }
 input[type='text'], input[type='password'], input[type='url'], select { min-height: 44px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 0 12px; font: inherit; font-size: 1rem; font-weight: 500; }
 input[aria-invalid='true'] { border-color: var(--danger); box-shadow: 0 0 0 1px var(--danger); }
 .hint { font-weight: 500; color: var(--muted); font-size: 0.8rem; }
-.form { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.form { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
 
 /* ---- welcome / sign-in ---- */
 .welcome { max-width: 520px; margin: 40px auto; padding: 0 20px; display: flex; flex-direction: column; gap: 16px; }
@@ -138,3 +140,42 @@ dialog::backdrop { background: rgba(11, 22, 40, 0.55); }
 .setting:last-child { border-bottom: 0; }
 .setting .grow { flex: 1 1 240px; display: flex; flex-direction: column; gap: 2px; }
 .setting .name { font-weight: 700; }
+
+/* ---- 0.6: alignment pass ---- */
+/* In a column (a form card, the setup page) a field is as tall as it needs, not 260px: that was what spread the
+   setup form out. In a row (.form) fields still share the width. */
+.card-body > label.field, .card-body > .field { flex: none; }
+.form > .field.wide, .form > label.field.wide { flex-basis: 100%; }
+.field.wide { display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; font-weight: 700; color: var(--faint); }
+.field.wide > label { font-size: 0.8rem; font-weight: 700; color: var(--faint); }
+.welcome .card-body { gap: 18px; }
+.welcome .actions { justify-content: flex-end; }
+textarea { min-height: 120px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 10px 12px; font: inherit; font-size: 1rem; font-weight: 500; resize: vertical; }
+input[type='color'] { width: 64px; min-height: 44px; padding: 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--deep); }
+.actions.center { justify-content: center; }
+.card-head .actions { justify-content: flex-end; }
+.head-title { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ico { width: 36px; height: 36px; border-radius: 12px; background: var(--tint); color: var(--deep); display: grid; place-items: center; flex: none; }
+.item .name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.item.device { padding-left: 18px; }
+.item.device .chips { flex: 2 1 320px; }
+.person { border-bottom: 1px solid var(--line); }
+.person:last-child { border-bottom: 0; }
+.person-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 18px 4px; }
+.person-head .name { font-weight: 800; }
+.person .item.device { border-bottom: 0; padding-left: 64px; }
+@media (max-width: 600px) { .person .item.device { padding-left: 18px; } }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
+.bar .grow { flex: 1 1 320px; }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; font-size: 0.95rem; font-weight: 600; color: var(--text); }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.pick { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.addr { width: 100%; display: flex; flex-direction: column; gap: 6px; text-align: left; background: var(--bg); border-radius: 12px; padding: 10px 14px; }
+.addr-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; }
+.addr-k { font-weight: 700; font-size: 0.85rem; }
+.addr-v { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
+dialog.wide { max-width: min(640px, 96vw); width: 100%; }
+dialog .card-body h2 { margin-bottom: 4px; }
+dialog .qr-wrap .field.wide { width: 100%; text-align: left; }
+@media (max-width: 600px) { .card-head .actions { justify-content: flex-start; } }
