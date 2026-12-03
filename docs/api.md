@@ -17,11 +17,12 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | PUT | `/api/v1/web/signin-away` | The web page (signed in) | Allow signing in with a phone from away from home (`{ on }`). |
 | POST | `/api/v1/join` | Anyone | Join with a code from a QR code. |
 | POST | `/api/v1/join/preview` | Anyone | Before joining: the household and who the code is for (the name is filled in and locked), without using the code. |
-| GET | `/api/v1/hello` | A joined phone (signed) | Who am I, the household, addresses, settings. |
+| GET | `/api/v1/hello` | A joined phone (signed) | Who am I, the household, addresses, settings, and what this app can take back from an old install or phone. |
 | GET | `/api/v1/sync` | A joined phone (signed) | GET: changes since a revision. POST: send changes. |
 | POST | `/api/v1/sync` | A joined phone (signed) | GET: changes since a revision. POST: send changes. |
 | PUT | `/api/v1/files` | A joined phone (signed, raw bytes) | Upload a picture or attachment (stored encrypted, by sha256). |
 | GET | `/api/v1/files/([A-Za-z0-9_-]{43})` | A joined phone (signed): whoever sent it, or someone who can see a record that uses it | Download a picture or attachment by its sha256. |
+| POST | `/api/v1/move` | A joined phone (signed) | Take your things back from an old install or phone: moves a record onto this app's own name (0.11, see protocol.md). |
 | POST | `/api/v1/join-codes` | A joined phone (signed) | Join once: a code for each other Plenty app on the phone, joining as the same person. |
 | POST | `/api/v1/leave` | A joined phone (signed) | This app leaves the server; with all: true, every Plenty app on this phone. |
 | POST | `/api/v1/web/logout` | The web page (signed in) | Web page: logout |

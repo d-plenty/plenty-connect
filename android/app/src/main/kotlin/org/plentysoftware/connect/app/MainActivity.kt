@@ -90,13 +90,20 @@ class MainActivity : ConnectBaseActivity() {
     private fun check() {
         if (!Api.client(this).isJoined || checking) return
         checking = true
-        // with this phone's group, so the server shows this app on the same device as the phone's other Plenty apps
-        val group = org.plentysoftware.connect.Connect.group(this)?.let { "&group=$it" } ?: ""
-        Api.call(this, "GET", "/api/v1/hello?app=connect&version=${BuildConfig.VERSION_NAME}$group") { out, p ->
-            checking = false
-            if (out != null) hello = out
-            problem = p
-            draw()
+        // the shared hello: this phone's group (so the server shows this app on the same device as the phone's other
+        // Plenty apps) and which install this is (a reinstall takes over from the old one)
+        org.fossify.commons.helpers.ensureBackgroundThread {
+            val (out, p) = try {
+                Api.client(this).hello() to null
+            } catch (e: Exception) {
+                null to (e.message ?: getString(R.string.cn_failed, "?"))
+            }
+            runOnUiThread {
+                checking = false
+                if (out != null) hello = out
+                problem = p
+                if (!isDestroyed) draw()
+            }
         }
     }
 
@@ -134,6 +141,8 @@ class MainActivity : ConnectBaseActivity() {
 
         // join once
         val apps = installedApps()
+        // the apps on this phone that are joined already (the server's list, from hello)
+        val joinedHere = hello.obj("you").list("apps").mapNotNull { it.str("app") }.toSet()
         card(getString(R.string.cn_apps_title), getString(R.string.cn_apps_body)) { c ->
             if (apps.isEmpty()) {
                 c.addView(small(getString(R.string.cn_apps_none)))
@@ -146,10 +155,13 @@ class MainActivity : ConnectBaseActivity() {
                     setPadding(0, PlentyUi.dp(context, 6), 0, PlentyUi.dp(context, 6))
                 }
                 row.addView(PlentyUi.text(this, label, 1f).apply { layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) })
-                row.addView(PlentyUi.text(this, appState[pkg] ?: getString(R.string.cn_app_waiting), 0.85f).apply { alpha = 0.8f })
+                val key = PlentyApps.id(pkg).substringAfterLast('.')
+                row.addView(PlentyUi.text(this, appState[pkg] ?: getString(if (key in joinedHere) R.string.cn_app_already else R.string.cn_app_waiting), 0.85f).apply { alpha = 0.8f })
                 c.addView(row)
             }
-            button(c, getString(R.string.cn_apps_join), true) { joinAll(apps.map { it.first }) }
+            // only the ones that aren't joined yet (joining one that is just says so)
+            val waiting = apps.map { it.first }.filter { PlentyApps.id(it).substringAfterLast('.') !in joinedHere }
+            if (waiting.isNotEmpty() || appState.isNotEmpty()) button(c, getString(R.string.cn_apps_join), true) { joinAll(waiting.ifEmpty { apps.map { it.first } }) }
         }
 
         // the web page

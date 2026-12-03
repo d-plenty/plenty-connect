@@ -17,5 +17,9 @@ jobs:
     with:
       build: ':app:assembleFossDebug'
       apk: 'android/app/build/outputs/apk/foss/debug'
+      release-build: ':app:assembleFossRelease'
+      release-apk: 'android/app/build/outputs/apk/foss/release'
+      # this is the Plenty Connect app: it's the one that joins
+      with-connect: false
       dir: 'android'
       shared: 'android/plenty-apps'

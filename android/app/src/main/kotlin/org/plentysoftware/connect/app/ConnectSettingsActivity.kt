@@ -51,6 +51,8 @@ class ConnectSettingsActivity : ConnectBaseActivity() {
             ),
             bin = false,
             moveData = false,
+            // the Plenty Connect app shows no notifications
+            notifications = false,
             helpUrl = "$REPO#readme",
             aboutPage = ABOUT,
         )

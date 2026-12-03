@@ -659,6 +659,14 @@ async function itemDialog(coll, id) {
   form.querySelector('input')?.focus();
 }
 
+/** Which phone something came from: " · from Pixel 8", and whether that phone's copy is waiting to come back. */
+function phoneWords(it) {
+  if (!it.phone) return '';
+  if (it.phoneGone === 'replaced') return ` · from an old install on ${it.phone} (comes back when the app is updated)`;
+  if (it.phoneGone === 'removed') return ` · from ${it.phone}, which is off the server`;
+  return ` · from ${it.phone}`;
+}
+
 async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) {
   const parts = [];
   for (const [coll, heading] of colls) {
@@ -679,7 +687,7 @@ async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) 
         h('div', { class: 'grow' },
           h('span', { class: 'name' }, dot, it.label || '(no name)', it.locked ? h('span', { class: 'badge' }, 'LOCKED') : null, it.household ? h('span', { class: 'badge' }, 'HOUSEHOLD') : null),
           it.group && groupWord && !it.household ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null),
-        h('div', { class: 'grow' }, h('span', {}, it.share), h('span', { class: 'muted' }, `${it.owner} · changed ${ago(it.updated)}`)),
+        h('div', { class: 'grow' }, h('span', {}, it.share), h('span', { class: 'muted' }, `${it.owner}${phoneWords(it)} · changed ${ago(it.updated)}`)),
         mine ? h('div', { class: 'actions' },
           h('button', { class: 'btn btn-small', onclick: () => itemDialog(coll, it.id) }, icon(I.edit, { size: 16 }), 'Change', h('span', { class: 'sr' }, ` ${it.label}`)),
           h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
