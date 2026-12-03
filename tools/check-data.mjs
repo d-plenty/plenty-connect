@@ -111,4 +111,34 @@ for (const d of dels) {
 if (links) p(`- and ${links} calendar link events (they're fetched again from the link)`);
 if (dels.length === links) p('- nothing else');
 
+// "compare": the detail behind section 2, for what a person owns from both an old install and a new one
+if (process.argv[3] === 'compare') {
+  p('\n## 5. Compare old and new installs (names only)');
+  const rows = db.prepare("SELECT coll, id, owner, updated, data FROM records WHERE deleted = 0 AND owner != 'household' ORDER BY coll, updated").all();
+  const groups = {};
+  for (const r of rows) {
+    const d = r.id[12] === '.' ? byPrefix.get(r.id.slice(0, 13)) : null;
+    const k = `${who(r.owner)} | ${r.coll}`;
+    groups[k] ??= { old: [], now: [], other: [] };
+    const item = { id: r.id, name: nameOf(unseal(r.data, `${r.coll}/${r.id}`)), updated: r.updated, from: label(r.id) };
+    (d ? (d.removed ? groups[k].old : groups[k].now) : groups[k].other).push(item);
+  }
+  for (const [k, g] of Object.entries(groups)) {
+    if (k.endsWith('| notes')) {
+      p(`\n### ${k}: every note`);
+      for (const x of [...g.old, ...g.now, ...g.other]) p(`- "${x.name}" | ${x.id} | ${x.from} | changed ${when(x.updated)}`);
+      continue;
+    }
+    if (!g.old.length) continue;
+    const count = (list) => list.reduce((m, x) => m.set(x.name, (m.get(x.name) ?? 0) + 1), new Map());
+    const o = count(g.old);
+    const n = count([...g.now, ...g.other]);
+    const missing = [...o].filter(([name, c]) => (n.get(name) ?? 0) < c);
+    const extra = [...n].filter(([name, c]) => (o.get(name) ?? 0) < c);
+    p(`\n### ${k}: old installs ${g.old.length}, now ${g.now.length + g.other.length}`);
+    p(`- on the old install only (didn't come across): ${missing.length ? missing.map(([name, c]) => `"${name}"${c > 1 ? ` x${c - (n.get(name) ?? 0)}` : ''}`).join(', ') : 'none'}`);
+    p(`- on the new install only (new since): ${extra.length ? extra.map(([name]) => `"${name}"`).join(', ') : 'none'}`);
+  }
+}
+
 console.log(out.join('\n'));
