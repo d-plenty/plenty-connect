@@ -240,4 +240,6 @@
     <string name="cn_ha_everyone">Everyone in the household</string>
     <string name="cn_ha_everyone_info">Turn off to pick who gets Home Assistant\'s lists and calendars. Taking it away takes them off that person\'s phones.</string>
     <string name="cn_ha_new_users">New people get access</string>
+    <string name="cn_link_who">Who sees it</string>
+    <string name="cn_link_who_info">Everyone in the household, or just the people you pick. It\'s always view only: its events come from the website.</string>
 </resources>

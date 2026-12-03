@@ -81,6 +81,15 @@ export function rightOf(share, person) {
 }
 
 /** The tidy form of a share (what's kept): the old 'people:a,b:view' form becomes 'people:a=view,b=view'. */
+/** The same people, but every one of them view only (a calendar link's events come from its website: nobody edits them). */
+export function viewOnlyShare(share) {
+  const s = parseShare(share);
+  if (s.kind === 'private') return 'private';
+  s.view = true;
+  for (const p of s.people) s.rights[p] = 'view';
+  return formatShare(s);
+}
+
 export function formatShare(s) {
   if (s.kind === 'household') {
     const base = s.view ? 'view' : 'edit';

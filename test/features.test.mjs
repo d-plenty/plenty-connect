@@ -459,6 +459,11 @@ test('calendar links: can be renamed, checked now and removed (with their events
   const id = items[0].id;
   assert.equal((await web('PATCH', `/api/v1/web/links/${id}`, { refresh: 'yearly' })).status, 400);
   assert.equal((await web('PATCH', `/api/v1/web/links/${id}`, { name: 'School', refresh: 'hourly' })).status, 200);
+  // who sees it: anyone picked, but always view only (its events come from the website)
+  assert.equal((await web('PATCH', `/api/v1/web/links/${id}`, { share: 'household' })).json.share, 'household:view');
+  const self = (await web('GET', '/api/v1/web/overview')).json.people[0].id;
+  assert.equal((await web('PATCH', `/api/v1/web/links/${id}`, { share: `people:${self}=edit` })).json.share, `people:${self}=view`);
+  await web('PATCH', `/api/v1/web/links/${id}`, { share: 'household:view' });
   const now = await web('POST', `/api/v1/web/links/${id}/refresh`);
   assert.equal(now.json.ok, true);
   const del = await web('DELETE', `/api/v1/web/links/${id}`);

@@ -4,7 +4,7 @@
 // phone gets it without each phone fetching the link.
 
 import { HttpError } from './auth.mjs';
-import { b64u, sha256 } from './store.mjs';
+import { b64u, sha256, viewOnlyShare } from './store.mjs';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIMEOUT = 20_000;
@@ -176,7 +176,7 @@ export function makeLinks(S, { now = () => Date.now(), log = () => {}, fetchFn =
     const row = S.getRecord('calendars', calId);
     const cal = row && !row.deleted ? S.readData(row) : null;
     if (!cal || cal.kind !== 'link' || !cal.url) return null;
-    const share = row.share.endsWith(':view') || row.share === 'private' ? row.share : `${row.share}:view`;
+    const share = viewOnlyShare(row.share);
     const base = `link_${b64u(sha256(calId)).slice(0, 10)}_`;
     try {
       const events = parseIcs(await fetchIcs(cal.url));

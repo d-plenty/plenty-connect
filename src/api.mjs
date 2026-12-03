@@ -7,7 +7,7 @@
 import { fingerprint } from './box.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
-import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, b64u, sha256, HOUSEHOLD } from './store.mjs';
+import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, viewOnlyShare, b64u, sha256, HOUSEHOLD } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
 import { toDownload, ics } from './download.mjs';
@@ -851,8 +851,10 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       if (!['hourly', 'daily', 'weekly'].includes(body.refresh)) throw new HttpError(400, 'refresh', 'Pick hourly, daily or weekly.');
       next.refresh = body.refresh;
     }
-    S.putRecord({ coll: 'calendars', id: r.id, owner: r.owner, share: r.share, deleted: false, data: next, by: 'web' });
-    return { ok: true };
+    // who sees it (everyone in the household by default): always view only, as its events come from the website
+    const share = body.share != null ? viewOnlyShare(checkShare(body.share)) : r.share;
+    S.putRecord({ coll: 'calendars', id: r.id, owner: r.owner, share, deleted: false, data: next, by: 'web' });
+    return { ok: true, share };
   });
   /** Stop showing a calendar link: the calendar and its events go from every phone. */
   on('DELETE', '/api/v1/web/links/(cal_[A-Za-z0-9_-]{12})', 'web', ({ m }) => {
