@@ -45,8 +45,9 @@ function vcf(rows) {
   return { bytes: Buffer.from(out.join('\r\n') + '\r\n'), type: 'text/vcard; charset=utf-8', ext: 'vcf' };
 }
 
-function ics(rows) {
+export function ics(rows, name = null) {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Plenty//Plenty Connect//EN'];
+  if (name) lines.push(`X-WR-CALNAME:${esc(name)}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H');
   for (const { id, data: e } of rows) {
     lines.push('BEGIN:VEVENT', `UID:${esc(id)}@plenty`, `DTSTAMP:${icsDate(e.updated ?? Date.now())}`);
     lines.push(e.allDay ? `DTSTART;VALUE=DATE:${icsDate(e.start, true)}` : `DTSTART:${icsDate(e.start)}`);

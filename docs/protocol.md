@@ -106,7 +106,8 @@ Home Assistant badge and leave Home Assistant to the server.
 
 ```
 { "c": "notes", "id": "<app's own id>", "base": <rev it was based on, 0 or missing if new>,
-  "share": "private" | "household" | "people:<id>,<id>"  (optionally ending ":view"),
+  "share": "private" | "household" | "household:view" | "people:<id>=edit,<id>=view"
+           | "household:view;<id>=edit"  (everyone, with exceptions),
   "deleted": false, "data": { ... } }
 ```
 
@@ -120,12 +121,31 @@ Home Assistant badge and leave Home Assistant to the server.
   Every admin owns them (change, delete, re-share); others get what the share says, and with "can change" they can
   delete them too. They stay when an admin is taken off. Home Assistant's things are owned by `"ha"`, shared with
   whoever an admin has given Home Assistant.
-- `:view` means others can see it but not change it (`view-only`).
+- **0.9: each person their own rights.** `people:<id>=edit,<id>=view`: Sarah can edit (add, change, delete what's in
+  it), Dad can only see it. `household:view;<id>=edit`: everyone can see it, Sarah can edit too. The 0.8 forms still
+  work: `people:<id>,<id>` (everyone listed can edit), ending `:view` (everyone listed can only see); the server keeps
+  them in the new form.
+- **0.9: things inside things.** An event in a calendar (`calendar`), a to-do on a list (`listId`), a note in a shared
+  folder (`folder`, a `notes` record `{ kind: "folder", name }`), a place on a list (`listId`) and a contact in a group
+  (`group`, a `contacts` record `{ kind: "group", name }`) are shared the way their parent is, whatever the phone
+  says, and follow it when it's re-shared. Something added to another person's calendar or list by someone who can
+  edit it belongs to that calendar's owner; someone who can only view it gets `view-only`.
 - When someone can't see a record any more (its share changed), their next sync gets it as
   `{ deleted: true, data: null, gone: "unshared" }`, so their phones drop it.
 
 The words for a share are the same everywhere: "Only Declan" (the owner; "Only admins" for the household's),
-"Everyone in the household (view only)", "Everyone in the household (can change)", or the people's names.
+"Everyone in the household (view only)", "Everyone in the household (can edit)", or the people's names with what they
+can do: "Sarah (can edit), Dad (view only)".
+
+### Calendar links (0.9)
+
+A calendar's owner can make a view-only link anyone can subscribe to in any calendar app:
+
+- `GET /api/v1/feeds/calendars/<id>`: the link, if it has one (`{ token: null }` if not).
+- `POST /api/v1/feeds/calendars/<id>` `{ renew?: true }`: makes it (or a new one; the old one stops working). Answers
+  `{ token, url, webcal, outside }`. `url` uses the server's away-from-home address when it has one (`outside: true`).
+- `DELETE /api/v1/feeds/calendars/<id>`: turns it off.
+- `GET /api/v1/feed/<token>.ics`: the calendar as iCalendar, no sign-in (the token is the key).
 
 ## What's in a record
 

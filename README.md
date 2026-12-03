@@ -80,7 +80,53 @@ Every option is in [docs/configuration.md](docs/configuration.md), with a harden
 [docs/api.md](docs/api.md).
 
 Keep `data/keys.json` safe: without it the data can't be read. To keep the key off the data disk, put it in a file and
-set `PLENTY_DATA_KEY_FILE`. To update, pull the newest image and restart (in Dockge: **Update**).
+set `PLENTY_DATA_KEY_FILE`.
+
+### Updating from the web page
+
+To update with a button (on the web page's Settings, or in the Plenty Connect app), add the small updater container
+to the same stack. It's [Watchtower](https://github.com/nicholas-fedor/watchtower), and it only updates containers
+labelled for it. Plenty Connect asks it to pull the new image and restart; Plenty Connect itself never touches Docker.
+Use the same long random token in both places:
+
+```yaml
+services:
+  plenty-connect:
+    image: ghcr.io/d-plenty/plenty-connect:latest
+    container_name: plenty-connect
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Australia/Brisbane
+      PLENTY_UPDATE_TOKEN: a-long-random-token
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    volumes:
+      - ./data:/data
+
+  plenty-updater:
+    image: nickfedor/watchtower:latest
+    container_name: plenty-updater
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_HTTP_API_ENDPOINTS: update
+      WATCHTOWER_HTTP_API_TOKEN: a-long-random-token
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+```
+
+Without it, update the usual way: pull the newest image and restart (in Dockge: **Update**).
+
+### Calendar links
+
+Anyone can subscribe to one of your calendars (view only) with a link from Plenty Calendar: the calendar's Share
+button, then **Link for any calendar app**. For the link to work away from home, set the server's **Away from home**
+address (Settings on the web page) to one people outside your house can reach, like a domain behind Cloudflare Tunnel.
 
 Every app works fully without a server; Plenty Connect is optional.
 

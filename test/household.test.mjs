@@ -122,7 +122,7 @@ test('the household owns what admins make; every admin can change it, others wha
   const list = await declan('POST', '/api/v1/web/items/todo', { name: 'Groceries', share: 'household' });
   const note = await declan('POST', '/api/v1/web/items/notes', { title: 'Wi-Fi', text: 'Network: plenty' });
   const fam = await declan('POST', '/api/v1/web/items/contacts', { name: 'Grandma', phones: ['0400 000 000'], share: 'household:view' });
-  assert.equal(note.json.label, 'Everyone in the household (can change)');
+  assert.equal(note.json.label, 'Everyone in the household (can edit)');
   // Sarah's phone sees them, with "household" as the owner
   const got = await sTodo.call('GET', '/api/v1/sync?c=calendars,todo,notes,contacts&since=0');
   const byId = Object.fromEntries(got.json.changes.map((c) => [c.id, c]));
@@ -151,7 +151,7 @@ test('the household owns what admins make; every admin can change it, others wha
   assert.equal(t.json.results[0].owner, 'household');
   const ro = (await declan('POST', '/api/v1/web/items/calendars', { name: 'School', share: 'household:view' })).json.id;
   const t2 = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: 'ev_school', owner: 'household', share: 'household:view', data: { calendar: ro, title: 'Sneaky' } }] });
-  assert.equal(t2.json.results[0].owner, sarah, "School is view-only to her: an event she adds is hers, not the household's");
+  assert.equal(t2.json.results[0].error, 'view-only', "School is view-only to her: she can't add to it");
   const t3 = await sTodo.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: 'ev_family', owner: 'household', share: 'household', data: { calendar: cal.json.id, title: 'Picnic' } }] });
   assert.equal(t3.json.results[0].owner, 'household', 'Family is "can change" now');
   // the web page can edit and lists them

@@ -7,10 +7,10 @@
 import { fingerprint } from './box.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
-import { COLLECTIONS, isCollection, parseShare, b64u, sha256, HOUSEHOLD } from './store.mjs';
+import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, b64u, sha256, HOUSEHOLD } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
-import { toDownload } from './download.mjs';
+import { toDownload, ics } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
 export const VERSION = '0.8.0';
@@ -28,7 +28,7 @@ const cleanName = (n, what = 'name') => {
   return s;
 };
 
-export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false, updater = null } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   const fails = new Map(); // ip -> { n, until }
 
@@ -131,9 +131,16 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   const ownerName = (owner, n = names()) => (owner === HOUSEHOLD ? 'The household' : owner === 'ha' ? 'Home Assistant' : n[owner] ?? 'Someone');
   const shareLabel = (owner, share, n = names()) => {
     const s = parseShare(share);
-    const how = s.view ? 'view only' : 'can change';
-    if (s.kind === 'household') return `Everyone in the household (${how})`;
-    if (s.kind === 'people') return `${listNames(s.people.map((p) => n[p] ?? 'someone'))} (${how})`;
+    if (s.kind === 'household') {
+      const base = `Everyone in the household (${s.view ? 'view only' : 'can edit'})`;
+      const ex = s.people.filter((p) => s.rights[p] !== (s.view ? 'view' : 'edit'));
+      return ex.length ? `${base}, ${listNames(ex.map((p) => n[p] ?? 'someone'))} ${s.view ? 'can edit' : 'view only'}` : base;
+    }
+    if (s.kind === 'people') {
+      const edit = s.people.filter((p) => s.rights[p] === 'edit').map((p) => n[p] ?? 'someone');
+      const view = s.people.filter((p) => s.rights[p] !== 'edit').map((p) => n[p] ?? 'someone');
+      return [edit.length ? `${listNames(edit)} (can edit)` : '', view.length ? `${listNames(view)} (view only)` : ''].filter(Boolean).join(', ');
+    }
     return owner === HOUSEHOLD ? 'Only admins' : owner === 'ha' ? 'Nobody (no one has Home Assistant)' : `Only ${n[owner] ?? 'them'}`;
   };
   /**
@@ -151,12 +158,9 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
 
   const checkShare = (share) => {
     const s = parseShare(share);
-    if (s.kind === 'people') {
-      if (!s.people.length) throw new HttpError(400, 'share', 'Pick at least one person to share with.');
-      for (const id of s.people) if (!S.person(id)) throw new HttpError(400, 'share', "One of those people isn't on this server any more.");
-      return `people:${[...new Set(s.people)].join(',')}${s.view ? ':view' : ''}`;
-    }
-    return s.kind === 'household' ? `household${s.view ? ':view' : ''}` : 'private';
+    if (s.kind === 'people' && !s.people.length) throw new HttpError(400, 'share', 'Pick at least one person to share with.');
+    for (const id of s.people) if (!S.person(id)) throw new HttpError(400, 'share', "One of those people isn't on this server any more.");
+    return formatShare(s);
   };
 
   // ---------------------------------------------------------------- routes
@@ -347,7 +351,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     // 0.6 apps: the last change wins; what it replaced is kept in the record's versions on the server
     const lastWins = body.lastWins === true;
     const admin = S.isAdmin(dev.person);
-    const results = S.tx(() => list.map((ch) => {
+    const results = S.tx(() => list.map((change) => {
+      let ch = change;
       const c = String(ch.c ?? '');
       const id = String(ch.id ?? '');
       if (!isCollection(c) || !/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) return { c, id, error: 'bad' };
@@ -370,6 +375,20 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       if (!live && owner === HOUSEHOLD && !admin && !inHouseholdParent(dev.person, c, ch.data)) owner = dev.person;
       const manage = !live || mayManage(dev.person, live);
       let share = live ? live.share : cur && owner === HOUSEHOLD ? cur.share : 'private';
+      // something inside something else (an event in a calendar, a to-do on a list): shared the way its parent is,
+      // and when it's added to someone else's calendar or list by a person who can edit it, it's that owner's
+      const pr = !ch.deleted ? parentRef(c, ch.data) : null;
+      const parent = pr ? S.getRecord(pr[0], pr[1]) : null;
+      if (parent && !parent.deleted && !(pr[0] === c && pr[1] === id)) {
+        if (!S.owns(dev.person, parent.owner)) {
+          if (!S.canEdit(dev.person, parent.owner, parent.share)) return { c, id, error: 'view-only' };
+          if (!live) owner = parent.owner;
+        }
+        if (live ? live.owner === parent.owner : true) {
+          share = parent.share;
+          ch = { ...ch, share: null };
+        }
+      }
       if (ch.share != null && ch.share !== share) {
         if (!manage) return { c, id, error: 'not-owner' };
         try {
@@ -824,6 +843,101 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       };
     });
     return { items };
+  });
+
+  // ---------------------------------------------------------------- view-only calendar links
+  /** Plenty Calendar's repeats (Fossify's interval in seconds, limit as a time or a count) as an iCalendar RRULE. */
+  const rruleOf = (e) => {
+    if (typeof e.rrule === 'string') return e.rrule;
+    const iv = Number(e.repeatInterval ?? 0);
+    if (!iv) return null;
+    const day = 86400;
+    let freq;
+    let n;
+    if (iv % (365 * day) === 0) [freq, n] = ['YEARLY', iv / (365 * day)];
+    else if (iv % (30 * day) === 0) [freq, n] = ['MONTHLY', iv / (30 * day)];
+    else if (iv % (7 * day) === 0) [freq, n] = ['WEEKLY', iv / (7 * day)];
+    else if (iv % day === 0) [freq, n] = ['DAILY', iv / day];
+    else return null;
+    let r = `FREQ=${freq}${n > 1 ? `;INTERVAL=${n}` : ''}`;
+    const lim = Number(e.repeatLimit ?? 0);
+    if (lim > 0) r += `;UNTIL=${new Date(lim * 1000).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}`;
+    else if (lim < 0) r += `;COUNT=${-lim}`;
+    return r;
+  };
+  /** The address people outside the house use, for a link to work anywhere ("away"), else the home one. */
+  const publicBase = () => {
+    const a = addresses();
+    const pick = a.away || a.home;
+    if (!pick) return null;
+    return /^https?:\/\//.test(pick) ? pick.replace(/\/+$/, '') : `${a.away ? 'https' : 'http'}://${pick}`;
+  };
+  const feedOut = (token) => {
+    const b = publicBase();
+    const url = b ? `${b}/api/v1/feed/${token}.ics` : null;
+    return { token, url, webcal: url ? url.replace(/^https?:/, 'webcal:') : null, outside: !!addresses().away };
+  };
+  /** A calendar's view-only link: made (or the one it has) by its owner. */
+  const feedOwner = (person, id) => {
+    const r = S.getRecord('calendars', id);
+    if (!r || r.deleted) throw new HttpError(404, 'not-found', "That calendar isn't on the server. Sync it first.");
+    if (!S.owns(person, r.owner)) throw new HttpError(403, 'not-owner', 'Only whoever owns a calendar can make a link to it.');
+    return r;
+  };
+  on('GET', '/api/v1/feeds/calendars/([A-Za-z0-9_.:-]{1,128})', 'phone', ({ dev, m }) => {
+    feedOwner(dev.person, m[1]);
+    const f = S.feedOf('calendars', m[1]);
+    return f ? { ...feedOut(f.token), made: f.made, used: f.used ?? null } : { token: null };
+  });
+  on('POST', '/api/v1/feeds/calendars/([A-Za-z0-9_.:-]{1,128})', 'phone', ({ dev, m, body }) => {
+    const r = feedOwner(dev.person, m[1]);
+    // a new link: the old one stops working
+    if (body?.renew) S.dropFeed('calendars', m[1]);
+    const token = S.feedFor('calendars', m[1], r.owner);
+    S.note(body?.renew ? 'feed-renewed' : 'feed-made', { calendar: m[1], by: dev.person });
+    return feedOut(token);
+  });
+  on('DELETE', '/api/v1/feeds/calendars/([A-Za-z0-9_.:-]{1,128})', 'phone', ({ dev, m }) => {
+    feedOwner(dev.person, m[1]);
+    return { ok: S.dropFeed('calendars', m[1]) };
+  });
+  /** The link itself: anyone with it can see the calendar (only see), in any calendar app. */
+  on('GET', '/api/v1/feed/([A-Za-z0-9_-]{32})\\.ics', 'open', ({ m }) => {
+    const f = S.feed(m[1]);
+    const cal = f ? S.getRecord(f.coll, f.id) : null;
+    if (!f || !cal || cal.deleted) throw new HttpError(404, 'not-found', 'This calendar link has been turned off.');
+    const name = S.readData(cal)?.name ?? 'Calendar';
+    const rows = S.allVisible('*', 'events').filter((e) => e.data.calendar === f.id).map((e) => ({ id: e.id, data: { ...e.data, rrule: rruleOf(e.data) } }));
+    return { $file: ics(rows, name).bytes, type: 'text/calendar; charset=utf-8' };
+  });
+
+  // ---------------------------------------------------------------- updating the server (the updater container)
+  let latestCache = { at: 0, version: null };
+  const latest = async () => {
+    if (now() - latestCache.at < 60 * 60 * 1000 && latestCache.version) return latestCache.version;
+    try {
+      const r = await fetch('https://api.github.com/repos/d-plenty/plenty-connect/releases/latest', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'plenty-connect' }, signal: AbortSignal.timeout(6000) });
+      if (r.ok) latestCache = { at: now(), version: String((await r.json()).tag_name ?? '').replace(/^v/, '') || null };
+    } catch {
+      // offline: no answer, try again next time
+    }
+    return latestCache.version;
+  };
+  const newer = (a, b) => {
+    const x = String(a ?? '').split('.').map(Number);
+    const y = String(b ?? '').split('.').map(Number);
+    for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    return false;
+  };
+  on('GET', '/api/v1/web/update', 'web', async () => {
+    const v = await latest();
+    return { version: VERSION, latest: v, available: !!v && newer(v, VERSION), canUpdate: !!updater?.ready, how: updater?.ready ? null : 'Add the updater to the stack (see the README) to update from here.' };
+  });
+  on('POST', '/api/v1/web/update', 'web', async ({ me }) => {
+    if (!updater?.ready) throw new HttpError(409, 'no-updater', 'The updater isn\'t set up. Add it to the stack (see the README), then this button updates the server.');
+    S.note('update', { by: me?.id ?? null, from: VERSION });
+    await updater.start();
+    return { started: true, version: VERSION };
   });
 
   /** Download one kind of data: everything on the server, or one person's. */
