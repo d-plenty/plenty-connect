@@ -608,7 +608,7 @@ async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) 
       return h('div', { class: 'item' },
         h('div', { class: 'grow' },
           h('span', { class: 'name' }, dot, it.label || '(no name)', it.locked ? h('span', { class: 'badge' }, 'LOCKED') : null, it.household ? h('span', { class: 'badge' }, 'HOUSEHOLD') : null),
-          it.group && !it.household ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null),
+          it.group && groupWord && !it.household ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null),
         h('div', { class: 'grow' }, h('span', {}, it.share), h('span', { class: 'muted' }, `${it.owner} · changed ${ago(it.updated)}`)),
         mine ? h('div', { class: 'actions' },
           h('button', { class: 'btn btn-small', onclick: () => itemDialog(coll, it.id) }, icon(I.edit, { size: 16 }), 'Change', h('span', { class: 'sr' }, ` ${it.label}`)),
@@ -773,7 +773,7 @@ function settingsTab() {
   }).catch((e) => upd.replaceChildren(h('p', { class: 'error' }, e.message)));
 
   return [
-    card('Signing in with a phone', h('div', { class: 'setting card-body' },
+    card('Signing in with a phone', h('div', { class: 'setting' },
       h('div', { class: 'grow' }, h('span', { class: 'name', id: 't-signin-away' }, 'From away from home too'),
         h('span', { class: 'muted' }, 'Off: the sign-in QR code only shows when this page is opened at home. Someone outside can\'t then send an admin a sign-in link to tap. Signing in with your name and passphrase works anywhere either way.')),
       h('button', { class: 'btn btn-small', role: 'switch', 'aria-checked': String(!!o.signInAway), 'aria-labelledby': 't-signin-away', onclick: async () => {

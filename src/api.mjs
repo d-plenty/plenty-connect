@@ -1000,7 +1000,9 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const coll = m[1];
     if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
     const n = names();
-    const label = (d) => (nameText(d.name) || String(d.title ?? d.path ?? d.list ?? d.number ?? '')).slice(0, 120);
+    // a text is listed by who it's with (never what it says)
+    const label = (d) => (nameText(d.name) || String(d.title ?? d.path ?? d.list ?? d.number ?? '') ||
+      (Array.isArray(d.addresses) ? d.addresses.filter((a) => typeof a === 'string').join(', ') : '')).slice(0, 120);
     const items = S.allVisible('*', coll).map((r) => {
       const s = parseShare(r.share);
       return {

@@ -109,3 +109,12 @@ test("files of someone taken off for good go at the next tidy-up, without the 30
   assert.equal(app.store.getFile(hash), null);
   assert.ok(app.store.getFile(kept), 'a member\'s new file waits for its record');
 });
+
+test("the web page lists a text by who it's with, not \"(no name)\", and never by what it says", async () => {
+  const p = await member('Robin');
+  await sync(p, { c: 'messages', id: `${p.id.slice(0, 12)}.sms1`, base: 0, data: { thread: '1', addresses: ['0400 999 000'], type: 'in', body: 'secret words', date: clock, read: true, sim: '1', parts: [] } });
+  const items = (await web('GET', '/api/v1/web/list/messages')).json.items;
+  const it = items.find((i) => i.id.endsWith('.sms1'));
+  assert.equal(it.label, '0400 999 000');
+  assert.ok(!JSON.stringify(items).includes('secret words'));
+});
