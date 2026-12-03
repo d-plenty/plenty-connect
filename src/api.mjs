@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.7.0';
+export const VERSION = '0.8.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -380,6 +380,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       }
       if (ch.deleted && live && !manage) return { c, id, error: 'not-owner' };
       if (!ch.deleted && (ch.data == null || typeof ch.data !== 'object')) return { c, id, error: 'no-data' };
+      // ID cards (a licence, a Medicare card) are only ever their owner's, whatever the phone asks for
+      if (c === 'wallet' && ch.data?.kind === 'id') share = 'private';
       const rev = S.putRecord({ coll: c, id, owner, share, deleted: !!ch.deleted, data: ch.deleted ? null : ch.data, by: dev.id, keep: won });
       return { c, id, ok: true, rev, owner, share, ...(won ? { replaced: true } : {}) };
     }));

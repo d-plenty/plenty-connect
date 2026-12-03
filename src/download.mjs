@@ -1,6 +1,7 @@
 // "Download your data" on the web page: each kind of data in a file other apps can open.
 //   contacts -> .vcf (vCard 3.0)      calls, todo -> .csv      events -> .ics
-//   notes    -> .zip of .md files      everything else -> .json
+//   notes    -> .zip of .md files      recordings, wallet -> .zip with their files
+//   everything else -> .json
 // The record shapes are in docs/protocol.md ("What's in a record").
 
 const esc = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
@@ -140,6 +141,27 @@ export function toDownload(coll, rows, getFile = () => null) {
         files.push({ name, bytes: f.bytes });
       }
       files.push({ name: 'recordings.json', bytes: Buffer.from(JSON.stringify(rows.map((r) => ({ id: r.id, ...r.data })), null, 2)) });
+      return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
+    }
+    case 'wallet': {
+      // each card's photos and each pass's .pkpass, in a folder named after it, and the list in wallet.json
+      const used = new Set();
+      const files = [];
+      const list = [];
+      for (const { id, data: w } of rows) {
+        let folder = safePath(w.name, id).replace(/\//g, '_');
+        while (used.has(folder)) folder += ' (2)';
+        used.add(folder);
+        const entry = { id, ...w };
+        for (const [key, name] of [['front', 'front.jpg'], ['back', 'back.jpg'], ['pass', 'pass.pkpass']]) {
+          const f = w[key] ? getFile(w[key]) : null;
+          if (!f) continue;
+          files.push({ name: `${folder}/${name}`, bytes: f.bytes });
+          entry[key + 'File'] = `${folder}/${name}`;
+        }
+        list.push(entry);
+      }
+      files.push({ name: 'wallet.json', bytes: Buffer.from(JSON.stringify(list, null, 2)) });
       return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
     }
     default:

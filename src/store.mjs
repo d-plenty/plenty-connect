@@ -31,6 +31,7 @@ export const COLLECTIONS = {
   settings: 'Settings and colours',
   alarms: 'Alarms, timers and world clocks',
   recordings: 'Voice recordings',
+  wallet: 'Wallet cards, passes and tickets',
 };
 /**
  * How a record is shared: 'private' (only its owner), 'household' (everyone on the server) or
