@@ -44,7 +44,23 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
     askRestore(dataDir, date);
     setTimeout(restart, 300);
   };
-  const handle = makeApi(S, { now, log, ha, links, backups, maps, restoreLater, trustProxy: /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '')) });
+  // Updating from the web page: the updater container (Watchtower) pulls the new image and restarts this one.
+  // This container never touches Docker itself.
+  const updateToken = String(env.PLENTY_UPDATE_TOKEN ?? '').trim();
+  const updateUrl = String(env.PLENTY_UPDATE_URL ?? 'http://plenty-updater:8080').replace(/\/+$/, '');
+  const updater = {
+    ready: updateToken.length >= 16,
+    async start() {
+      const u = `${updateUrl}/v1/update?container=${encodeURIComponent(env.PLENTY_CONTAINER_NAME ?? 'plenty-connect')}&async=true`;
+      // the updater answers straight away (async); it then stops and replaces this container
+      const r = await fetchFn(u, { method: 'POST', headers: { Authorization: `Bearer ${updateToken}` }, signal: AbortSignal.timeout(15000) }).catch((e) => {
+        throw new HttpError(502, 'updater', `The updater didn't answer (${e.message}). Is it running in the same stack?`);
+      });
+      if (r.status === 401 || r.status === 403) throw new HttpError(502, 'updater', "The updater turned the request down: its token doesn't match PLENTY_UPDATE_TOKEN.");
+      if (!r.ok) throw new HttpError(502, 'updater', `The updater answered ${r.status}.`);
+    },
+  };
+  const handle = makeApi(S, { now, log, ha, links, backups, maps, restoreLater, updater, trustProxy: /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '')) });
   // PLENTY_REQUIRE_ENCRYPTION=1: phones must use the encrypted link for everything (every app since 0.2.0 does).
   const requireEncryption = /^(1|true|yes)$/i.test(String(env.PLENTY_REQUIRE_ENCRYPTION ?? ''));
   if (!S.house()) log(`plenty-connect: not set up yet. Open the web page and use this setup code: ${S.setupCode()}`);

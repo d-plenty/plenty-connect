@@ -436,23 +436,43 @@ async function usersTab() {
 }
 
 // ------------------------------------------------------------------ sharing, the same words everywhere
-const SHARES = [['private', 'Only admins'], ['household:view', 'Everyone in the household (view only)'], ['household', 'Everyone in the household (can change)'], ['people', 'Pick people…']];
-/** A share picker: the three usual choices, or picked people (view only or can change). value() gives the share. */
+const SHARES = [['private', 'Only admins'], ['household:view', 'Everyone in the household (view only)'], ['household', 'Everyone in the household (can edit)'], ['people', 'Pick people…']];
+const EDIT_INFO = 'Can edit: they can add, change and delete what\'s in it. View only: they can see it, nothing else. Only the owner can change who it\'s shared with, or delete it.';
+/** Splits a share into its parts (the same rules as the server's parseShare). */
+function shareParts(share) {
+  const [base0, extra = ''] = String(share || 'private').split(';');
+  let base = base0;
+  let view = false;
+  if (base.endsWith(':view')) { view = true; base = base.slice(0, -5); }
+  const rights = {};
+  const add = (part, dflt) => { const [id, r] = part.split('='); if (id) rights[id] = r === 'view' || r === 'edit' ? r : dflt; };
+  if (base === 'household') { extra.split(',').filter(Boolean).forEach((p) => add(p, view ? 'view' : 'edit')); return { kind: 'household', view, rights }; }
+  if (base.startsWith('people:')) { base.slice(7).split(',').filter(Boolean).forEach((p) => add(p, view ? 'view' : 'edit')); return { kind: 'people', view, rights }; }
+  return { kind: 'private', view: false, rights };
+}
+/**
+ * A share picker: only admins, everyone (view only or can edit), or picked people, each with their own
+ * rights (Sarah can edit, Dad can only view). value() gives the share.
+ */
 function sharePicker(cur = 'household:view', id = 'share') {
   const people = state.overview?.people ?? [];
-  const isPeople = cur.startsWith('people:');
-  const sel = h('select', { id, name: 'share' }, SHARES.map(([v, t]) => h('option', { value: v, selected: (isPeople ? v === 'people' : v === cur) ? true : null }, t)));
-  const picked = new Set(isPeople ? cur.replace(/:view$/, '').slice(7).split(',') : []);
-  const view = h('input', { type: 'checkbox', id: `${id}-view`, checked: !isPeople || cur.endsWith(':view') ? true : null });
-  const boxes = people.map((p) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: p.id, checked: picked.has(p.id) ? true : null }), ` ${p.name}`));
-  const more = h('div', { class: 'pick', hidden: !isPeople }, h('div', { class: 'checks' }, boxes), h('label', { class: 'check' }, view, ' View only (they can\'t change it)'));
+  const parts = shareParts(cur);
+  const isPeople = parts.kind === 'people';
+  const sel = h('select', { id, name: 'share' }, SHARES.map(([v, t]) => h('option', { value: v, selected: (isPeople ? v === 'people' : v === cur.split(';')[0]) ? true : null }, t)));
+  const rows = people.map((p) => {
+    const r = parts.rights[p.id] ?? (parts.kind === 'household' ? (parts.view ? 'view' : 'edit') : 'none');
+    const pick = h('select', { 'data-person': p.id, 'aria-label': `What ${p.name} can do` },
+      [['none', 'Not shared'], ['view', 'View only'], ['edit', 'Can edit']].map(([v, t]) => h('option', { value: v, selected: v === r ? true : null }, t)));
+    return h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name' }, p.name)), pick);
+  });
+  const more = h('div', { class: 'pick', hidden: !isPeople }, h('p', { class: 'muted' }, EDIT_INFO), h('div', { class: 'checks' }, rows));
   sel.addEventListener('change', () => { more.hidden = sel.value !== 'people'; });
-  const wrap = h('div', { class: 'field wide' }, h('label', { for: id }, 'Who can see it'), sel, more);
+  const wrap = h('div', { class: 'field wide' }, h('label', { for: id }, 'Who can see it'), sel, h('span', { class: 'hint', title: EDIT_INFO }, 'ⓘ Can edit means adding, changing and deleting. View only means just seeing it.'), more);
   wrap.value = () => {
     if (sel.value !== 'people') return sel.value;
-    const ids = [...more.querySelectorAll('.checks input:checked')].map((i) => i.value);
-    if (!ids.length) throw Object.assign(new Error('Pick at least one person, or another choice.'), { code: 'share' });
-    return `people:${ids.join(',')}${view.checked ? ':view' : ''}`;
+    const picked = [...more.querySelectorAll('select[data-person]')].filter((x) => x.value !== 'none').map((x) => `${x.dataset.person}=${x.value}`);
+    if (!picked.length) throw Object.assign(new Error('Pick at least one person, or another choice.'), { code: 'share' });
+    return `people:${picked.join(',')}`;
   };
   return wrap;
 }
@@ -620,7 +640,38 @@ function settingsTab() {
     toggle('High contrast', 'Darker text and stronger borders', 'contrast'),
     toggle('Animations', 'Turn off to stop things moving', 'motion', true));
 
+  // updating the server, from here (the updater container does the work)
+  const upd = h('div', { class: 'card-body' }, h('p', { class: 'muted' }, 'Checking for a newer version…'));
+  api('GET', '/api/v1/web/update').then((u) => {
+    const line = u.available ? `Version ${u.latest} is out. This server is on ${u.version}.` : u.latest ? `Up to date (${u.version}).` : `This server is on ${u.version}. Couldn't check for a newer one just now.`;
+    const out = h('div');
+    const btn = h('button', { class: 'btn btn-primary', disabled: !u.canUpdate ? true : null, onclick: async () => {
+      if (!confirm('Update Plenty Connect now? It restarts, and phones sync again in a minute or two.')) return;
+      btn.disabled = true;
+      try {
+        await api('POST', '/api/v1/web/update', {});
+        out.replaceChildren(h('p', {}, 'Updating… this page comes back by itself.'));
+        const from = u.version;
+        const wait = async (tries = 0) => {
+          if (tries > 90) { out.replaceChildren(h('p', { class: 'error' }, 'It\'s taking a while. Check the updater\'s log in Dockge.')); return; }
+          try {
+            const r = await fetch('/api/v1/health', { cache: 'no-store' });
+            const j = await r.json();
+            if (j.version && j.version !== from) { location.reload(); return; }
+          } catch { /* restarting */ }
+          setTimeout(() => wait(tries + 1), 4000);
+        };
+        setTimeout(() => wait(), 8000);
+      } catch (e) {
+        btn.disabled = false;
+        out.replaceChildren(h('p', { class: 'error' }, e.message));
+      }
+    } }, u.available ? `Update to ${u.latest}` : 'Update now');
+    upd.replaceChildren(h('p', {}, line), u.canUpdate ? null : h('p', { class: 'muted' }, u.how), h('div', { class: 'actions' }, btn), out);
+  }).catch((e) => upd.replaceChildren(h('p', { class: 'error' }, e.message)));
+
   return [
+    card('Update', upd, { sub: 'Pulls the newest Plenty Connect and restarts it. Your data stays as it is.' }),
     card('Server address', addrForm, { sub: 'Phones try the home address first, then away from home. Same as Restock.' }),
     card('Accessibility', access, { sub: 'These are saved in this browser only.' }),
     card('Your passphrase', passForm, { sub: `For signing in as ${o.me?.name ?? 'you'}. Changing it signs you out of every browser. Phones keep syncing.` }),

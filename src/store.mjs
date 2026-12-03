@@ -34,26 +34,88 @@ export const COLLECTIONS = {
   wallet: 'Wallet cards, passes and tickets',
 };
 /**
- * How a record is shared: 'private' (only its owner), 'household' (everyone on the server) or
- * 'people:<id>,<id>' (those people), each optionally ending ':view' (others can see it, not change it).
+ * How a record is shared:
+ *   'private'                          only its owner
+ *   'household' / 'household:view'     everyone on the server, who can change it / only see it
+ *   'people:<id>,<id>' (':view')       just those people (the old form: everyone listed gets the same)
+ *   'people:<id>=edit,<id>=view'       just those people, each with their own rights
+ *   'household:view;<id>=edit'         everyone, with exceptions for some people ('household;<id>=view' too)
+ * The owner can always change it, delete it and change who it's shared with.
  */
 export function parseShare(share) {
-  let s = String(share ?? 'private');
+  const raw = String(share ?? 'private');
+  const [base, extra = ''] = raw.split(';');
+  let s = base;
   let view = false;
   if (s.endsWith(':view')) {
     view = true;
     s = s.slice(0, -5);
   }
-  if (s === 'household') return { kind: 'household', view, people: [] };
-  if (s.startsWith('people:')) return { kind: 'people', view, people: s.slice(7).split(',').filter(Boolean) };
-  return { kind: 'private', view: false, people: [] };
+  /** person id -> 'edit' | 'view' */
+  const rights = {};
+  const people = [];
+  const add = (part, dflt) => {
+    const [id, r] = part.split('=');
+    if (!id || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return;
+    rights[id] = r === 'view' ? 'view' : r === 'edit' ? 'edit' : dflt;
+    if (!people.includes(id)) people.push(id);
+  };
+  if (s === 'household') {
+    extra.split(',').filter(Boolean).forEach((p) => add(p, view ? 'view' : 'edit'));
+    return { kind: 'household', view, people, rights };
+  }
+  if (s.startsWith('people:')) {
+    s.slice(7).split(',').filter(Boolean).forEach((p) => add(p, view ? 'view' : 'edit'));
+    // view: true only when nobody listed can change it
+    return { kind: 'people', view: people.length > 0 && people.every((p) => rights[p] === 'view'), people, rights };
+  }
+  return { kind: 'private', view: false, people: [], rights: {} };
 }
+
+/** What a person can do with something shared this way (not counting owning it): 'edit', 'view' or null. */
+export function rightOf(share, person) {
+  const s = parseShare(share);
+  if (s.kind === 'household') return s.rights[person] ?? (s.view ? 'view' : 'edit');
+  if (s.kind === 'people') return s.rights[person] ?? null;
+  return null;
+}
+
+/** The tidy form of a share (what's kept): the old 'people:a,b:view' form becomes 'people:a=view,b=view'. */
+export function formatShare(s) {
+  if (s.kind === 'household') {
+    const base = s.view ? 'view' : 'edit';
+    const ex = s.people.filter((p) => s.rights[p] && s.rights[p] !== base).map((p) => `${p}=${s.rights[p]}`);
+    return `household${s.view ? ':view' : ''}${ex.length ? ';' + ex.join(',') : ''}`;
+  }
+  if (s.kind === 'people') return s.people.length ? `people:${s.people.map((p) => `${p}=${s.rights[p] ?? 'edit'}`).join(',')}` : 'private';
+  return 'private';
+}
+
 /**
  * Things the household owns rather than one person (calendars, notes, to-do lists and family contacts made on the
  * server's web page or by an admin): every admin can change, rename, delete and re-share them, and they stay when
  * an admin is taken off the server. Others get what the share says.
  */
 export const HOUSEHOLD = 'household';
+/**
+ * Things inside other things: events in a calendar, to-dos on a list, notes in a shared folder, places on a list,
+ * contacts in a group. [child collection, the field naming the parent]. A child is shared the way its parent is, and
+ * belongs to the parent's owner when someone the parent is shared with "can edit" adds it.
+ */
+export const CHILDREN = {
+  calendars: ['events', 'calendar'],
+  todo: ['todo', 'listId'],
+  notes: ['notes', 'folder'],
+  places: ['places', 'listId'],
+  contacts: ['contacts', 'group'],
+};
+/** The parent of a child record: [collection, id], or null. */
+export function parentRef(coll, data) {
+  for (const [pc, [cc, field]] of Object.entries(CHILDREN)) {
+    if (cc === coll && data && typeof data[field] === 'string' && data[field] && data.kind !== 'list' && data.kind !== 'folder' && data.kind !== 'group') return [pc, data[field]];
+  }
+  return null;
+}
 /** Collections whose old versions are kept (Notes: roll a note back to how it was). */
 export const HISTORY = new Set(['notes']);
 export const isCollection = (c) => Object.prototype.hasOwnProperty.call(COLLECTIONS, c);
@@ -139,6 +201,7 @@ CREATE TABLE IF NOT EXISTS versions (coll TEXT NOT NULL, id TEXT NOT NULL, rev I
 CREATE TABLE IF NOT EXISTS nonces (k TEXT PRIMARY KEY, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS hidden (coll TEXT NOT NULL, id TEXT NOT NULL, person TEXT NOT NULL, rev INTEGER NOT NULL, PRIMARY KEY (coll, id, person));
 CREATE INDEX IF NOT EXISTS hidden_rev ON hidden (rev);
+CREATE TABLE IF NOT EXISTS feeds (token TEXT PRIMARY KEY, coll TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL, made INTEGER NOT NULL, used INTEGER);
 CREATE TABLE IF NOT EXISTS phone_backups (id TEXT PRIMARY KEY, device TEXT NOT NULL, app TEXT NOT NULL, made INTEGER NOT NULL, size INTEGER NOT NULL, name TEXT);
 `;
 
@@ -198,13 +261,9 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
   /** Does this person own it? Its owner does; for the household's things, every admin does. */
   const owns = (person, owner) => owner === person || (owner === HOUSEHOLD && isAdmin(person));
   /** Can this person see a record shared this way? (See parseShare.) */
-  const canSee = (person, owner, share) => {
-    if (owns(person, owner)) return true;
-    const s = parseShare(share);
-    return s.kind === 'household' || (s.kind === 'people' && s.people.includes(person));
-  };
-  /** Can this person change it? Its owners always; others only if it isn't shared view-only. */
-  const canEdit = (person, owner, share) => owns(person, owner) || (canSee(person, owner, share) && !parseShare(share).view);
+  const canSee = (person, owner, share) => owns(person, owner) || rightOf(share, person) != null;
+  /** Can this person change it? Its owners always; others only if it's shared with them "can edit". */
+  const canEdit = (person, owner, share) => owns(person, owner) || rightOf(share, person) === 'edit';
 
   const S = {
     db,
@@ -388,12 +447,41 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
           }
         }
       }
+      // its children (a calendar's events, a list's to-dos...) are shared the same way
+      if (prev && !deleted && prev.share !== share && CHILDREN[coll]) {
+        const [cc, field] = CHILDREN[coll];
+        for (const k of db.prepare('SELECT * FROM records WHERE coll = ? AND deleted = 0').all(cc)) {
+          if (k.share === share) continue;
+          const d = JSON.parse(open(key, k.data, `${k.coll}/${k.id}`).toString('utf8'));
+          if (d[field] === id && !(cc === coll && k.id === id)) S.putRecord({ coll: cc, id: k.id, owner: k.owner, share, deleted: false, data: d, by: k.by });
+        }
+      }
       // anyone it was taken from earlier: still gone (moves to this rev, so a phone that missed it still hears), or back
       for (const h of db.prepare('SELECT person FROM hidden WHERE coll = ? AND id = ? AND rev < ?').all(coll, id, rev)) {
         if (!deleted && canSee(h.person, owner, share)) db.prepare('DELETE FROM hidden WHERE coll = ? AND id = ? AND person = ?').run(coll, id, h.person);
         else db.prepare('UPDATE hidden SET rev = ? WHERE coll = ? AND id = ? AND person = ?').run(rev, coll, id, h.person);
       }
       return rev;
+    },
+    // ------------------------------------------------------------ view-only links (a calendar anyone can subscribe to)
+    /** The link for a record, made if there isn't one yet. */
+    feedFor(coll, id, owner) {
+      const have = db.prepare('SELECT token FROM feeds WHERE coll = ? AND id = ?').get(coll, id);
+      if (have) return have.token;
+      const token = randomBytes(24).toString('base64url');
+      db.prepare('INSERT INTO feeds (token, coll, id, owner, made) VALUES (?, ?, ?, ?, ?)').run(token, coll, id, owner, now());
+      return token;
+    },
+    feedOf(coll, id) {
+      return db.prepare('SELECT token, made, used FROM feeds WHERE coll = ? AND id = ?').get(coll, id) ?? null;
+    },
+    feed(token) {
+      const f = db.prepare('SELECT * FROM feeds WHERE token = ?').get(token);
+      if (f) db.prepare('UPDATE feeds SET used = ? WHERE token = ?').run(now(), token);
+      return f ?? null;
+    },
+    dropFeed(coll, id) {
+      return db.prepare('DELETE FROM feeds WHERE coll = ? AND id = ?').run(coll, id).changes > 0;
     },
     /** Shares a record another way (same data), so phones that can't see it any more drop it. */
     reshare(coll, id, share, owner) {

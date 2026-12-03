@@ -12,6 +12,9 @@ are safe for a server at home.
 | `PLENTY_DATA_KEY_FILE` | (none) | A file holding the data key (32 bytes, base64url). Keeps the key off the data disk, so a copy of `/data` alone can't be read. Make one with `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`. |
 | `PLENTY_REQUIRE_ENCRYPTION` | off | `1`: phones must use the encrypted link for everything (every Plenty app since 0.2.0 does). Turn it on once all your phones are updated. |
 | `PLENTY_TRUST_PROXY` | off | `1`: you run the server behind a reverse proxy (Caddy, nginx, Traefik, Cloudflare Tunnel) that sets `X-Forwarded-For`, so wrong-passphrase limits count each visitor's own address. Leave off if the server is reached directly, or anyone could pretend to be any address. |
+| `PLENTY_UPDATE_TOKEN` | none | The updater's token (16 characters or more), the same as `WATCHTOWER_HTTP_API_TOKEN` on the updater container. Turns on the Update button on the web page and in the Plenty Connect app. |
+| `PLENTY_UPDATE_URL` | `http://plenty-updater:8080` | Where the updater is, on the stack's own network. |
+| `PLENTY_CONTAINER_NAME` | `plenty-connect` | This container's name, so the updater only updates it. |
 
 ## Away from home
 
