@@ -857,7 +857,7 @@ function settingsTab() {
       await api('POST', '/api/v1/web/logout');
       await start();
     } }, 'Sign out')))),
-    h('p', { class: 'muted' }, `Plenty Connect ${o.version} · Free and open source (GPL-3.0) · `, h('a', { href: 'https://github.com/d-plenty/plenty-connect', rel: 'noopener', target: '_blank' }, 'GitHub')),
+    h('p', { class: 'muted' }, `Plenty Connect ${o.version} · Free and open source (GPL-3.0) · `, h('a', { href: 'https://github.com/plentysoftware/plenty-connect', rel: 'noopener', target: '_blank' }, 'GitHub')),
   ];
 }
 

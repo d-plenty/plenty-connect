@@ -1,4 +1,4 @@
-package family.plenty.connect.app
+package org.plentysoftware.connect.app
 
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,12 +10,12 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
-import family.plenty.PlentyApps
-import family.plenty.connect.ConnectAutoJoinActivity
-import family.plenty.share.PlentyScanActivity
-import family.plenty.theme.PlentyTheme
-import family.plenty.ui.PlentyTopBar
-import family.plenty.ui.PlentyUi
+import org.plentysoftware.PlentyApps
+import org.plentysoftware.connect.ConnectAutoJoinActivity
+import org.plentysoftware.share.PlentyScanActivity
+import org.plentysoftware.theme.PlentyTheme
+import org.plentysoftware.ui.PlentyTopBar
+import org.plentysoftware.ui.PlentyUi
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import org.fossify.commons.activities.BaseSimpleActivity
@@ -73,7 +73,7 @@ class MainActivity : ConnectBaseActivity() {
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
         // first open: the same welcome as every Plenty app (its last step is joining the server)
-        family.plenty.welcome.PlentyWelcome.maybeShow(this)
+        org.plentysoftware.welcome.PlentyWelcome.maybeShow(this)
     }
 
     override fun onResume() {
@@ -91,7 +91,7 @@ class MainActivity : ConnectBaseActivity() {
         if (!Api.client(this).isJoined || checking) return
         checking = true
         // with this phone's group, so the server shows this app on the same device as the phone's other Plenty apps
-        val group = family.plenty.connect.Connect.group(this)?.let { "&group=$it" } ?: ""
+        val group = org.plentysoftware.connect.Connect.group(this)?.let { "&group=$it" } ?: ""
         Api.call(this, "GET", "/api/v1/hello?app=connect&version=${BuildConfig.VERSION_NAME}$group") { out, p ->
             checking = false
             if (out != null) hello = out
@@ -238,7 +238,7 @@ class MainActivity : ConnectBaseActivity() {
         }
         val intent = Intent(ConnectAutoJoinActivity.ACTION).setPackage(pkg)
             .putExtra(ConnectAutoJoinActivity.EXTRA_LINK, link)
-            .putExtra(ConnectAutoJoinActivity.EXTRA_DEVICE_NAME, family.plenty.connect.Connect.deviceName())
+            .putExtra(ConnectAutoJoinActivity.EXTRA_DEVICE_NAME, org.plentysoftware.connect.Connect.deviceName())
         try {
             joinOne.launch(intent)
         } catch (_: Exception) {

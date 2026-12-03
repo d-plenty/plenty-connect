@@ -37,7 +37,7 @@ Settings.
 ```yaml
 services:
   plenty-connect:
-    image: ghcr.io/d-plenty/plenty-connect:latest
+    image: ghcr.io/plentysoftware/plenty-connect:latest
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

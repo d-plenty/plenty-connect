@@ -78,12 +78,12 @@ test('the join screen learns who a code is for, without using it up', async () =
 test("a phone's apps are one device, with the name it already has", async () => {
   dTalk = await joinWith(await invite((await declan('GET', '/api/v1/web/overview')).json.me.id), { app: 'talk', group: GROUP_D, devName: "Declan's Pixel" });
   // another app on the same phone joins with a join-once code
-  const codes = await dTalk.call('POST', '/api/v1/join-codes', { apps: ['family.plenty.calendar'] });
-  const code = new URL(codes.json.codes['family.plenty.calendar'].replace('plentyconnect://', 'http://x/')).searchParams.get('c');
+  const codes = await dTalk.call('POST', '/api/v1/join-codes', { apps: ['org.plentysoftware.calendar'] });
+  const code = new URL(codes.json.codes['org.plentysoftware.calendar'].replace('plentyconnect://', 'http://x/')).searchParams.get('c');
   dCal = await joinWith(code, { app: 'calendar', group: GROUP_D, devName: 'Pixel 9' });
   assert.equal(dCal.join.deviceName, "Declan's Pixel", 'takes the name the phone already has');
   // the same phone ID on another server would group differently; on this one it's hashed, never stored as is
-  const sNotesCode = (await sTodo.call('POST', '/api/v1/join-codes', { apps: ['family.plenty.notes'] })).json.codes['family.plenty.notes'];
+  const sNotesCode = (await sTodo.call('POST', '/api/v1/join-codes', { apps: ['org.plentysoftware.notes'] })).json.codes['org.plentysoftware.notes'];
   sNotes = await joinWith(new URL(sNotesCode.replace('plentyconnect://', 'http://x/')).searchParams.get('c'), { app: 'notes', group: GROUP_S });
   const u = await declan('GET', '/api/v1/web/users');
   assert.equal(u.status, 200);
@@ -230,7 +230,7 @@ test('share words are the same everywhere', async () => {
 
 test('leave on all apps takes the whole phone off', async () => {
   jPhone = await joinWith(await invite(null), { name: 'Jess', app: 'talk', group: 'jessphone0001' });
-  const c = (await jPhone.call('POST', '/api/v1/join-codes', { apps: ['family.plenty.notes'] })).json.codes['family.plenty.notes'];
+  const c = (await jPhone.call('POST', '/api/v1/join-codes', { apps: ['org.plentysoftware.notes'] })).json.codes['org.plentysoftware.notes'];
   const j2 = await joinWith(new URL(c.replace('plentyconnect://', 'http://x/')).searchParams.get('c'), { app: 'notes', group: 'jessphone0001' });
   jess = jPhone.join.person.id;
   const l = await j2.call('POST', '/api/v1/leave', { all: true });

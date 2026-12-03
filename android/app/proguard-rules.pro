@@ -1,1 +1,1 @@
--keep class family.plenty.connect.app.** { *; }
+-keep class org.plentysoftware.connect.app.** { *; }

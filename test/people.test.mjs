@@ -143,10 +143,10 @@ test('QR sign-in: the page shows a code, an admin\'s phone says yes, only that p
 });
 
 test('join once: codes for the phone\'s other apps join them as the same person', async () => {
-  const r = await sarahPhone.call('POST', '/api/v1/join-codes', { apps: ['family.plenty.todo', 'family.plenty.notes', 'bad app!'] });
+  const r = await sarahPhone.call('POST', '/api/v1/join-codes', { apps: ['org.plentysoftware.todo', 'org.plentysoftware.notes', 'bad app!'] });
   assert.equal(r.status, 200);
-  assert.deepEqual(Object.keys(r.json.codes).sort(), ['family.plenty.notes', 'family.plenty.todo']);
-  const c = new URL(r.json.codes['family.plenty.todo'].replace('plentyconnect://', 'https://x/')).searchParams.get('c');
+  assert.deepEqual(Object.keys(r.json.codes).sort(), ['org.plentysoftware.notes', 'org.plentysoftware.todo']);
+  const c = new URL(r.json.codes['org.plentysoftware.todo'].replace('plentyconnect://', 'https://x/')).searchParams.get('c');
   const todo = phone();
   const j = await req('POST', '/api/v1/join', { body: { code: c, name: 'Someone else', device: { name: "Sarah's phone", pub: todo.pub, app: 'todo' } } });
   assert.equal(j.status, 200);

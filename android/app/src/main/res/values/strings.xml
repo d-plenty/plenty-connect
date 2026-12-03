@@ -2,6 +2,7 @@
 <resources>
     <string name="app_name">Plenty Connect</string>
     <string name="app_launcher_name">Plenty Connect</string>
+    <string name="app_home_name">Connect</string>
 
     <!-- Main screen -->
     <string name="cn_settings">Settings</string>
@@ -9,7 +10,7 @@
     <string name="cn_start_title">Join your household server</string>
     <string name="cn_start_body">Plenty Connect keeps your Plenty apps in sync with your own server at home, and lets admins run it from here. Open the server\'s web page, tap Add a phone, and scan the code.</string>
     <string name="cn_start_scan">Scan the server\'s QR code</string>
-    <string name="cn_start_no_server">No server yet? It runs on your own computer or NAS with Docker. See d-plenty.github.io/plenty-fdroid/connect.</string>
+    <string name="cn_start_no_server">No server yet? It runs on your own computer or NAS with Docker. See apps.plentysoftware.org/connect.</string>
     <string name="cn_status_title">%1$s</string>
     <string name="cn_status_you">You: %1$s</string>
     <string name="cn_status_admin">Admin</string>

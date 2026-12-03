@@ -7,7 +7,7 @@
 # plenty-updater block to your own file, keeping your own ports, data folder and settings: see the README.
 services:
   plenty-connect:
-    image: ghcr.io/d-plenty/plenty-connect:latest
+    image: ghcr.io/plentysoftware/plenty-connect:latest
     container_name: plenty-connect
     restart: unless-stopped
     ports:

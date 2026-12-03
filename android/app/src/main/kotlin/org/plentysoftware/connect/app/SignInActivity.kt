@@ -1,9 +1,9 @@
-package family.plenty.connect.app
+package org.plentysoftware.connect.app
 
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
-import family.plenty.ui.PlentyDialogs
+import org.plentysoftware.ui.PlentyDialogs
 
 /**
  * Signing in to the server's web page with this phone, like WhatsApp Web. Opened by a plentyconnect://signin

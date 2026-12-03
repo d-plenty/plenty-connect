@@ -12,7 +12,7 @@ import { HttpError } from './auth.mjs';
 import { randomBytes } from 'node:crypto';
 
 const TIMEOUT = 15_000;
-const UA = 'PlentyConnect/1 (https://github.com/d-plenty/plenty-connect)';
+const UA = 'PlentyConnect/1 (https://github.com/plentysoftware/plenty-connect)';
 
 export function makeMusic(S, { now = () => Date.now(), log = () => {}, fetchFn = fetch } = {}) {
   const cfg = () => S.house()?.music ?? {};

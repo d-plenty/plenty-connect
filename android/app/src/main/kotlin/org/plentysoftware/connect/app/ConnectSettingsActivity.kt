@@ -1,13 +1,13 @@
-package family.plenty.connect.app
+package org.plentysoftware.connect.app
 
 import android.content.Intent
 import android.os.Bundle
-import family.plenty.settings.ConnectPage
-import family.plenty.settings.PlentySettingsScreen
-import family.plenty.settings.SettingsPage
-import family.plenty.settings.SettingsRow
-import family.plenty.settings.SettingsSection
-import family.plenty.settings.SharedPages
+import org.plentysoftware.settings.ConnectPage
+import org.plentysoftware.settings.PlentySettingsScreen
+import org.plentysoftware.settings.SettingsPage
+import org.plentysoftware.settings.SettingsRow
+import org.plentysoftware.settings.SettingsSection
+import org.plentysoftware.settings.SharedPages
 
 /** Plenty Connect's settings: the same layout, names and defaults as every Plenty app. */
 class ConnectSettingsActivity : ConnectBaseActivity() {
@@ -71,6 +71,6 @@ class ConnectSettingsActivity : ConnectBaseActivity() {
 
     companion object {
         const val ABOUT = "about"
-        const val REPO = "https://github.com/d-plenty/plenty-connect"
+        const val REPO = "https://github.com/plentysoftware/plenty-connect"
     }
 }

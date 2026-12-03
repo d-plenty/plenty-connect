@@ -6,7 +6,7 @@ FROM ${NODE_IMAGE}
 LABEL org.opencontainers.image.title="Plenty Connect" \
       org.opencontainers.image.description="Self-hosted household server for the Plenty apps: sync and backups at home and away, Home Assistant, and a web page to see and download your data" \
       org.opencontainers.image.licenses="GPL-3.0-only" \
-      org.opencontainers.image.source="https://github.com/d-plenty/plenty-connect"
+      org.opencontainers.image.source="https://github.com/plentysoftware/plenty-connect"
 ENV NODE_ENV=production PORT=8787 DATA_DIR=/data
 WORKDIR /app
 COPY package.json LICENSE ./

@@ -1,4 +1,4 @@
-package family.plenty.connect.app
+package org.plentysoftware.connect.app
 
 import android.app.Activity
 import android.os.Bundle
@@ -7,17 +7,17 @@ import android.text.format.Formatter
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
-import family.plenty.settings.PlentySettingsScreen
-import family.plenty.settings.SettingsPage
-import family.plenty.settings.SettingsRow
-import family.plenty.settings.SettingsSection
-import family.plenty.settings.SharedPages
-import family.plenty.share.SendOnce
-import family.plenty.ui.PlentyDialogs
-import family.plenty.ui.PlentyUi
-import family.plenty.ui.ask
-import family.plenty.ui.choose
-import family.plenty.ui.showPlenty
+import org.plentysoftware.settings.PlentySettingsScreen
+import org.plentysoftware.settings.SettingsPage
+import org.plentysoftware.settings.SettingsRow
+import org.plentysoftware.settings.SettingsSection
+import org.plentysoftware.settings.SharedPages
+import org.plentysoftware.share.SendOnce
+import org.plentysoftware.ui.PlentyDialogs
+import org.plentysoftware.ui.PlentyUi
+import org.plentysoftware.ui.ask
+import org.plentysoftware.ui.choose
+import org.plentysoftware.ui.showPlenty
 import kotlinx.serialization.json.JsonObject
 import org.fossify.commons.extensions.toast
 import org.fossify.commons.helpers.ensureBackgroundThread
@@ -260,10 +260,10 @@ class AdminActivity : ConnectBaseActivity() {
     /** Taking someone off: keep their data, or have it deleted in 30 days (with a last warning). Either way, to the recycle bin. */
     private fun removePerson(a: android.app.Activity, id: String, name: String) {
         PlentyDialogs.choose(a, s(R.string.cn_remove_person_title, name), s(R.string.cn_remove_person_sure, name), listOf(
-            family.plenty.ui.PlentyChoice(s(R.string.cn_remove_keep), s(R.string.cn_remove_keep_info)) {
+            org.plentysoftware.ui.PlentyChoice(s(R.string.cn_remove_keep), s(R.string.cn_remove_keep_info)) {
                 change("DELETE", "/api/v1/web/people/$id?data=keep") { finishPage() }
             },
-            family.plenty.ui.PlentyChoice(s(R.string.cn_remove_delete), s(R.string.cn_remove_delete_info), danger = true) {
+            org.plentysoftware.ui.PlentyChoice(s(R.string.cn_remove_delete), s(R.string.cn_remove_delete_info), danger = true) {
                 PlentyDialogs.show(a, s(R.string.cn_are_you_sure), s(R.string.cn_remove_delete_sure, name), s(R.string.cn_remove_delete), {
                     change("DELETE", "/api/v1/web/people/$id?data=delete") { finishPage() }
                 }, s(org.fossify.commons.R.string.cancel))
@@ -677,8 +677,8 @@ class AdminActivity : ConnectBaseActivity() {
                 // who sees it: everyone by default, or just some people (always view only: its events come from the website)
                 SettingsRow.Action(s(R.string.cn_link_who), s(R.string.cn_link_who_info), value = { c.str("share") ?: "" }) { a ->
                     val raw = c.str("shareRaw") ?: "household:view"
-                    family.plenty.share.ShareSheet.show(a, s(R.string.cn_link_who), raw, family.plenty.share.ShareSheet.Place.FAMILY, allowDevice = false) { share, place ->
-                        val want = if (place == family.plenty.share.ShareSheet.Place.FAMILY) share else "private"
+                    org.plentysoftware.share.ShareSheet.show(a, s(R.string.cn_link_who), raw, org.plentysoftware.share.ShareSheet.Place.FAMILY, allowDevice = false) { share, place ->
+                        val want = if (place == org.plentysoftware.share.ShareSheet.Place.FAMILY) share else "private"
                         change("PATCH", "$LINKS_PATH/$id", Api.obj("share" to want), reload = reload)
                     }
                 },

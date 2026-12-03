@@ -1,4 +1,4 @@
-package family.plenty.connect.app
+package org.plentysoftware.connect.app
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject

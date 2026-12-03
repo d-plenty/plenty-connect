@@ -1,8 +1,8 @@
-package family.plenty.connect.app
+package org.plentysoftware.connect.app
 
 import android.app.Activity
 import android.content.Context
-import family.plenty.connect.Connect
+import org.plentysoftware.connect.Connect
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/d-plenty/plenty-connect/releases"><img alt="Testing version" src="https://img.shields.io/github/v/release/d-plenty/plenty-connect?include_prereleases&label=testing&color=ffcd00"></a>
+  <a href="https://github.com/plentysoftware/plenty-connect/releases"><img alt="Testing version" src="https://img.shields.io/github/v/release/plentysoftware/plenty-connect?include_prereleases&label=testing&color=ffcd00"></a>
   <img alt="Android 8.0 or newer" src="https://img.shields.io/badge/Android-8.0%2B-0B6E4F">
   <img alt="Licence: GPL-3.0" src="https://img.shields.io/badge/licence-GPL--3.0-0F1F3A">
   <img alt="No account, no ads, no tracking" src="https://img.shields.io/badge/no%20account%20·%20no%20ads%20·%20no%20tracking-grey">
@@ -23,7 +23,7 @@
   <a href="#develop">Develop</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="SECURITY.md">Security</a> ·
-  <a href="https://d-plenty.github.io/plenty-fdroid/connect/">Website</a> ·
+  <a href="https://apps.plentysoftware.org/connect/">Website</a> ·
   <a href="#part-of-plenty-apps">All Plenty apps</a>
 </p>
 
@@ -57,7 +57,7 @@ Plenty Connect runs in Docker. Add this to Dockge, Portainer or a `compose.yaml`
 ```yaml
 services:
   plenty-connect:
-    image: ghcr.io/d-plenty/plenty-connect:latest
+    image: ghcr.io/plentysoftware/plenty-connect:latest
     restart: unless-stopped
     ports:
       - "8787:8787"
@@ -71,8 +71,8 @@ Open `http://<your server>:8787`. The first time, it asks for the **setup code**
 open the container's log and look for "setup code"; or set `PLENTY_SETUP_CODE`), so nobody else can claim your
 server first. Then set up your household and your own passphrase (you're the first admin).
 
-On each phone, install the **Plenty Connect app** (from the [Plenty F-Droid repo](https://d-plenty.github.io/plenty-fdroid/) or the
-[releases](https://github.com/d-plenty/plenty-connect/releases) marked "Android app"), scan the QR code from the web
+On each phone, install the **Plenty Connect app** (from the [Plenty F-Droid repo](https://apps.plentysoftware.org/) or the
+[releases](https://github.com/plentysoftware/plenty-connect/releases) marked "Android app"), scan the QR code from the web
 page's **Add a phone**, then tap **Join all my apps**: every Plenty app on the phone joins as you, no more scanning.
 You can still join one app on its own from its Settings → Plenty Connect.
 
@@ -100,7 +100,7 @@ and paste the line it prints there.
 ```yaml
 services:
   plenty-connect:
-    image: ghcr.io/d-plenty/plenty-connect:latest
+    image: ghcr.io/plentysoftware/plenty-connect:latest
     container_name: plenty-connect
     restart: unless-stopped
     ports:
@@ -174,18 +174,18 @@ The phone app is in [`android/`](android) and builds like the other Plenty apps 
 
 ## Credits
 
-Parts of the sync, address and file handling come from [Restock server](https://github.com/d-plenty/restock-server).
+Parts of the sync, address and file handling come from [Restock server](https://github.com/plentysoftware/restock-server).
 
 ## Part of Plenty Apps
 
-<p align="center"><a href="https://d-plenty.github.io/plenty-fdroid/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/plenty-apps-logo.svg" width="300" alt="Plenty Apps"></a></p>
+<p align="center"><a href="https://apps.plentysoftware.org/"><img src="https://apps.plentysoftware.org/brand/plenty-apps-logo.svg" width="300" alt="Plenty Apps"></a></p>
 
 <p align="center">A family of free, open-source, local-first Android apps. Private by design, open for anyone to
 check, and built to keep working for years without anyone's cloud.</p>
 
-<p align="center"><a href="https://d-plenty.github.io/plenty-fdroid/talk/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/talk.svg" width="52" alt="Plenty Talk" title="Plenty Talk"></a> <a href="https://d-plenty.github.io/plenty-fdroid/phone/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/phone.svg" width="52" alt="Plenty Phone" title="Plenty Phone"></a> <a href="https://d-plenty.github.io/plenty-fdroid/messages/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/messages.svg" width="52" alt="Plenty Messages" title="Plenty Messages"></a> <a href="https://d-plenty.github.io/plenty-fdroid/contacts/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/contacts.svg" width="52" alt="Plenty Contacts" title="Plenty Contacts"></a> <a href="https://d-plenty.github.io/plenty-fdroid/calendar/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/calendar.svg" width="52" alt="Plenty Calendar" title="Plenty Calendar"></a> <a href="https://d-plenty.github.io/plenty-fdroid/notes/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/notes.svg" width="52" alt="Plenty Notes" title="Plenty Notes"></a> <a href="https://d-plenty.github.io/plenty-fdroid/to-do/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/to-do.svg" width="52" alt="Plenty To Do" title="Plenty To Do"></a> <a href="https://d-plenty.github.io/plenty-fdroid/clock/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/clock.svg" width="52" alt="Plenty Clock" title="Plenty Clock"></a> <a href="https://d-plenty.github.io/plenty-fdroid/calculator/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/calculator.svg" width="52" alt="Plenty Calculator" title="Plenty Calculator"></a> <a href="https://d-plenty.github.io/plenty-fdroid/voice-recorder/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/voice-recorder.svg" width="52" alt="Plenty Voice Recorder" title="Plenty Voice Recorder"></a> <a href="https://d-plenty.github.io/plenty-fdroid/wallet/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/wallet.svg" width="52" alt="Plenty Wallet" title="Plenty Wallet"></a> <a href="https://d-plenty.github.io/plenty-fdroid/maps/"><img src="https://d-plenty.github.io/plenty-fdroid/brand/icons/maps.svg" width="52" alt="Plenty Maps" title="Plenty Maps"></a></p>
+<p align="center"><a href="https://apps.plentysoftware.org/talk/"><img src="https://apps.plentysoftware.org/brand/icons/talk.svg" width="52" alt="Plenty Talk" title="Plenty Talk"></a> <a href="https://apps.plentysoftware.org/phone/"><img src="https://apps.plentysoftware.org/brand/icons/phone.svg" width="52" alt="Plenty Phone" title="Plenty Phone"></a> <a href="https://apps.plentysoftware.org/messages/"><img src="https://apps.plentysoftware.org/brand/icons/messages.svg" width="52" alt="Plenty Messages" title="Plenty Messages"></a> <a href="https://apps.plentysoftware.org/contacts/"><img src="https://apps.plentysoftware.org/brand/icons/contacts.svg" width="52" alt="Plenty Contacts" title="Plenty Contacts"></a> <a href="https://apps.plentysoftware.org/calendar/"><img src="https://apps.plentysoftware.org/brand/icons/calendar.svg" width="52" alt="Plenty Calendar" title="Plenty Calendar"></a> <a href="https://apps.plentysoftware.org/notes/"><img src="https://apps.plentysoftware.org/brand/icons/notes.svg" width="52" alt="Plenty Notes" title="Plenty Notes"></a> <a href="https://apps.plentysoftware.org/to-do/"><img src="https://apps.plentysoftware.org/brand/icons/to-do.svg" width="52" alt="Plenty To Do" title="Plenty To Do"></a> <a href="https://apps.plentysoftware.org/clock/"><img src="https://apps.plentysoftware.org/brand/icons/clock.svg" width="52" alt="Plenty Clock" title="Plenty Clock"></a> <a href="https://apps.plentysoftware.org/calculator/"><img src="https://apps.plentysoftware.org/brand/icons/calculator.svg" width="52" alt="Plenty Calculator" title="Plenty Calculator"></a> <a href="https://apps.plentysoftware.org/voice-recorder/"><img src="https://apps.plentysoftware.org/brand/icons/voice-recorder.svg" width="52" alt="Plenty Voice Recorder" title="Plenty Voice Recorder"></a> <a href="https://apps.plentysoftware.org/wallet/"><img src="https://apps.plentysoftware.org/brand/icons/wallet.svg" width="52" alt="Plenty Wallet" title="Plenty Wallet"></a> <a href="https://apps.plentysoftware.org/maps/"><img src="https://apps.plentysoftware.org/brand/icons/maps.svg" width="52" alt="Plenty Maps" title="Plenty Maps"></a></p>
 
-<p align="center"><a href="https://d-plenty.github.io/plenty-fdroid/">See all the apps</a> · <a href="https://github.com/d-plenty/plenty-apps">The shared code</a></p>
+<p align="center"><a href="https://apps.plentysoftware.org/">See all the apps</a> · <a href="https://github.com/plentysoftware/plenty-apps">The shared code</a></p>
 
 ## Licence
 

@@ -1108,7 +1108,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   const latest = async () => {
     if (now() - latestCache.at < 60 * 60 * 1000 && latestCache.version) return latestCache.version;
     try {
-      const r = await fetch('https://api.github.com/repos/d-plenty/plenty-connect/releases/latest', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'plenty-connect' }, signal: AbortSignal.timeout(6000) });
+      const r = await fetch('https://api.github.com/repos/plentysoftware/plenty-connect/releases/latest', { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'plenty-connect' }, signal: AbortSignal.timeout(6000) });
       if (r.ok) latestCache = { at: now(), version: String((await r.json()).tag_name ?? '').replace(/^v/, '') || null };
     } catch {
       // offline: no answer, try again next time
