@@ -1,4 +1,4 @@
-# Screen check: family.plenty.connect.debug
+# Screen check: org.plentysoftware.connect.debug
 
 ## Problems
 
