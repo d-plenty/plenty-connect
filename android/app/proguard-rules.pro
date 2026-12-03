@@ -1,0 +1,1 @@
+-keep class family.plenty.connect.app.** { *; }

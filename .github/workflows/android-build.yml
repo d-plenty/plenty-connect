@@ -1,0 +1,30 @@
+name: Android app (build)
+# Builds the Plenty Connect phone app (android/) on every change to it.
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android-*.yml']
+  pull_request:
+    paths: ['android/**']
+  workflow_dispatch:
+defaults:
+  run:
+    working-directory: android
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Plenty Connect for Android
+        run: ./gradlew --no-daemon :app:assembleFossDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plenty-connect-android-debug
+          path: android/app/build/outputs/apk/foss/debug/*.apk
