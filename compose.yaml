@@ -2,7 +2,9 @@
 #
 # The second service, plenty-updater, is what the Update button on the web page (and in the Plenty Connect app)
 # asks to update the server: it pulls the new image and restarts plenty-connect. Plenty Connect itself never
-# touches Docker. Put the same long random token in both places below (any 32+ letters and numbers).
+# touches Docker. Put the same long random token in both places below (any 32+ letters and numbers; one way to make
+# one: openssl rand -hex 24). Already running Plenty Connect? Add PLENTY_UPDATE_TOKEN, the labels and the whole
+# plenty-updater block to your own file, keeping your own ports, data folder and settings: see the README.
 services:
   plenty-connect:
     image: ghcr.io/d-plenty/plenty-connect:latest
