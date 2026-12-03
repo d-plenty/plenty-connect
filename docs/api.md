@@ -10,9 +10,11 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | GET | `/api/v1/about` | Anyone | Name, version, server id, whether it is set up. |
 | POST | `/api/v1/setup` | Anyone | First set-up: needs the setup code from the log. |
 | POST | `/api/v1/web/login` | Anyone | An admin signs in with their name and passphrase (slowed down after wrong tries). |
-| POST | `/api/v1/web/qr` | Anyone | A sign-in QR code for this page, and the poll key only this page holds. |
+| POST | `/api/v1/web/qr` | Anyone at home (or anywhere, if an admin turned that on) | A sign-in QR code for this page, and the poll key only this page holds. |
 | POST | `/api/v1/web/qr/([A-Za-z0-9_-]{12})` | Anyone with the poll key | Waiting, or the session once an admin's phone said yes. |
-| POST | `/api/v1/qr/approve` | A joined phone (signed) | Say yes to a sign-in QR code it scanned. |
+| POST | `/api/v1/qr/peek` | An admin's phone (signed) | What's asking to sign in (browser, at home or not, address), shown before saying yes. |
+| POST | `/api/v1/qr/approve` | An admin's phone (signed) | Say yes to a sign-in QR code it scanned. |
+| PUT | `/api/v1/web/signin-away` | The web page (signed in) | Allow signing in with a phone from away from home (`{ on }`). |
 | POST | `/api/v1/join` | Anyone | Join with a code from a QR code. |
 | POST | `/api/v1/join/preview` | Anyone | Before joining: the household and who the code is for (the name is filled in and locked), without using the code. |
 | GET | `/api/v1/hello` | A joined phone (signed) | Who am I, the household, addresses, settings. |
@@ -69,6 +71,7 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | DELETE | `/api/v1/web/maps/([^/]+)` | The web page (signed in) | Web page: maps |
 | GET | `/api/v1/web/list/([a-z]+)` | The web page (signed in) | Web page: list |
 | GET | `/api/v1/web/download/([a-z]+)` | The web page (signed in) | Web page: download |
+| POST | `/api/v1/web/download/([a-z]+)` | The web page (signed in) | The same with `{ person, password }`: an AES-256 encrypted .zip. |
 
 "The web page (signed in)" means an admin: signed in in a browser, or an admin's phone (the Plenty Connect app)
 sending a signed request to the same route. Anyone who isn't an admin gets 401 (browser) or 403 (phone).

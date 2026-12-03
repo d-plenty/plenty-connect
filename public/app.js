@@ -628,13 +628,54 @@ function downloadTab() {
   const o = state.overview;
   const want = new URLSearchParams(location.hash.split('?')[1] ?? '').get('person');
   const who = h('select', { id: 'dl-who' }, h('option', { value: '*' }, 'Everyone'), [...o.people, ...(o.removed ?? [])].map((p) => h('option', { value: p.id, selected: p.id === want ? true : null }, p.gone ? `${p.name} (recycle bin)` : p.name)));
-  const buttons = Object.entries(o.collections).map(([coll, name]) => h('button', { class: 'btn', onclick: () => {
+  // a password on the file: recommended (it may be copied to a phone, emailed or left in Downloads), but it can be skipped
+  const protect = h('input', { type: 'checkbox', id: 'dl-protect', checked: true });
+  const pass = h('input', { type: 'password', id: 'dl-pass', autocomplete: 'new-password', 'aria-describedby': 'dl-pass-hint' });
+  const passField = h('label', { class: 'field wide', for: 'dl-pass' }, 'Password for the file', pass,
+    h('span', { class: 'hint', id: 'dl-pass-hint' }, 'At least 8 characters. The file comes as an encrypted .zip: open it with this password in 7-Zip, a phone\'s file manager, or the zip tools on a Mac or Linux. Windows\' own File Explorer can\'t open it: use 7-Zip.'));
+  protect.addEventListener('change', () => {
+    passField.hidden = !protect.checked;
+  });
+  const out = h('div');
+  const go = async (coll) => {
+    out.replaceChildren();
     const q = who.value === '*' ? '' : `?person=${encodeURIComponent(who.value)}`;
-    location.href = `/api/v1/web/download/${coll}${q}`;
-  } }, icon(I.down, { size: 18 }), h('span', {}, name, h('span', { class: 'sr' }, ', '), h('span', { class: 'muted' }, ` · ${COLL_FILE[coll] ?? '.json file'}`))));
+    if (!protect.checked) {
+      if (!confirm('Download without a password? Anyone who gets the file can read it. A password is recommended if it will be copied, emailed or shared.')) return;
+      location.href = `/api/v1/web/download/${coll}${q}`;
+      return;
+    }
+    if (pass.value.length < 8) {
+      out.replaceChildren(message('error', 'Choose a password of at least 8 characters, or untick Protect with a password.'));
+      pass.focus();
+      return;
+    }
+    try {
+      const r = await fetch(`/api/v1/web/download/${coll}`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ person: who.value, password: pass.value }) });
+      if (!r.ok) {
+        const e = await r.json().catch(() => null);
+        throw new Error(e?.message ?? 'The server didn\'t answer properly. Check it is running.');
+      }
+      const name = /filename="([^"]+)"/.exec(r.headers.get('content-disposition') ?? '')?.[1] ?? `plenty-${coll}.zip`;
+      const url = URL.createObjectURL(await r.blob());
+      const a = h('a', { href: url, download: name });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      out.replaceChildren(message('good', `Downloaded ${name}, protected with your password.`));
+    } catch (ex) {
+      out.replaceChildren(message('error', ex.message));
+    }
+  };
+  const buttons = Object.entries(o.collections).map(([coll, name]) => h('button', { class: 'btn', onclick: () => go(coll) },
+    icon(I.down, { size: 18 }), h('span', {}, name, h('span', { class: 'sr' }, ', '), h('span', { class: 'muted' }, ` · ${COLL_FILE[coll] ?? '.json file'}`))));
   return [card('Download your data', h('div', { class: 'card-body' },
     h('label', { class: 'field wide', for: 'dl-who' }, 'Whose data', who),
+    h('label', { class: 'check', for: 'dl-protect' }, protect, ' Protect with a password (recommended)'),
+    passField,
     h('div', { class: 'actions' }, buttons),
+    out,
     h('p', { class: 'muted' }, 'Files go straight to this computer. Locked notes are left out.')))];
 }
 
@@ -732,6 +773,12 @@ function settingsTab() {
   }).catch((e) => upd.replaceChildren(h('p', { class: 'error' }, e.message)));
 
   return [
+    card('Signing in with a phone', h('div', { class: 'setting card-body' },
+      h('div', { class: 'grow' }, h('span', { class: 'name', id: 't-signin-away' }, 'From away from home too'),
+        h('span', { class: 'muted' }, 'Off: the sign-in QR code only shows when this page is opened at home. Someone outside can\'t then send an admin a sign-in link to tap. Signing in with your name and passphrase works anywhere either way.')),
+      h('button', { class: 'btn btn-small', role: 'switch', 'aria-checked': String(!!o.signInAway), 'aria-labelledby': 't-signin-away', onclick: async () => {
+        await act(() => api('PUT', '/api/v1/web/signin-away', { on: !o.signInAway }));
+      } }, o.signInAway ? 'On' : 'Off'))),
     card('Update', upd, { sub: 'Pulls the newest Plenty Connect and restarts it. Your data stays as it is.' }),
     card('Server address', addrForm, { sub: 'Phones try the home address first, then away from home. Same as Restock.' }),
     card('Accessibility', access, { sub: 'These are saved in this browser only.' }),

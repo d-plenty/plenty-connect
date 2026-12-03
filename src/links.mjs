@@ -181,18 +181,21 @@ export function makeLinks(S, { now = () => Date.now(), log = () => {}, fetchFn =
     try {
       const events = parseIcs(await fetchIcs(cal.url));
       const keep = new Set();
-      for (const e of events.slice(0, 20000)) {
-        const id = base + b64u(sha256(`${e.uid}\n${e.recurrenceId ?? ''}`)).slice(0, 20);
-        keep.add(id);
-        const data = { calendar: calId, title: e.title ?? '', start: e.start, end: e.end ?? null, allDay: !!e.allDay, tz: e.tz ?? null, location: e.location ?? null, notes: e.notes ?? null, rrule: e.rrule ?? null, readOnly: true };
-        const cur = S.getRecord('events', id);
-        const curData = cur && !cur.deleted ? S.readData(cur) : null;
-        if (!curData || JSON.stringify(curData) !== JSON.stringify(data) || cur.share !== share) {
-          S.putRecord({ coll: 'events', id, owner: row.owner, share, deleted: false, data, by: 'link' });
+      // one transaction for the whole refresh: thousands of events written at once, and all or nothing
+      S.tx(() => {
+        for (const e of events.slice(0, 20000)) {
+          const id = base + b64u(sha256(`${e.uid}\n${e.recurrenceId ?? ''}`)).slice(0, 20);
+          keep.add(id);
+          const data = { calendar: calId, title: e.title ?? '', start: e.start, end: e.end ?? null, allDay: !!e.allDay, tz: e.tz ?? null, location: e.location ?? null, notes: e.notes ?? null, rrule: e.rrule ?? null, readOnly: true };
+          const cur = S.getRecord('events', id);
+          const curData = cur && !cur.deleted ? S.readData(cur) : null;
+          if (!curData || JSON.stringify(curData) !== JSON.stringify(data) || cur.share !== share) {
+            S.putRecord({ coll: 'events', id, owner: row.owner, share, deleted: false, data, by: 'link' });
+          }
         }
-      }
-      const old = S.db.prepare("SELECT id FROM records WHERE coll = 'events' AND id LIKE ? AND deleted = 0").all(`${base}%`);
-      for (const o of old) if (!keep.has(o.id)) S.putRecord({ coll: 'events', id: o.id, owner: row.owner, share, deleted: true, data: null, by: 'link' });
+        const old = S.db.prepare("SELECT id FROM records WHERE coll = 'events' AND id LIKE ? AND deleted = 0").all(`${base}%`);
+        for (const o of old) if (!keep.has(o.id)) S.putRecord({ coll: 'events', id: o.id, owner: row.owner, share, deleted: true, data: null, by: 'link' });
+      });
       state[calId] = { at: now(), ok: true, count: keep.size };
       return { ok: true, count: keep.size };
     } catch (e) {

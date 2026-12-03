@@ -186,3 +186,6 @@ dialog .qr-wrap .field.wide { width: 100%; text-align: left; }
 .choose p { margin: 0; }
 .choose-option { display: grid; gap: 6px; }
 .choose-option .btn { width: 100%; justify-content: center; }
+
+/* the hidden attribute always hides, whatever display a class gives */
+[hidden] { display: none !important; }

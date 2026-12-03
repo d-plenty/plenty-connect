@@ -3,6 +3,9 @@
 //   notes    -> .zip of .md files      recordings, wallet -> .zip with their files
 //   everything else -> .json
 // The record shapes are in docs/protocol.md ("What's in a record").
+// With a password, whatever it is goes in a .zip encrypted with AES-256 (zip()).
+
+import { randomBytes, pbkdf2Sync, createCipheriv, createHmac } from 'node:crypto';
 
 const esc = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/([,;])/g, '\\$1');
 const csvCell = (v) => {
@@ -30,10 +33,17 @@ const fold = (line) => {
 function vcf(rows) {
   const out = [];
   for (const { id, data: c } of rows) {
-    const n = c.name ?? {};
+    // a name, phone or email can be plain words (family contacts made on the web page before 0.9.3) or the phones' shape
+    const n = typeof c.name === 'string' ? { display: c.name } : c.name ?? {};
     const lines = ['BEGIN:VCARD', 'VERSION:3.0', `UID:${esc(id)}`, `FN:${esc(n.display || [n.given, n.family].filter(Boolean).join(' ') || '(no name)')}`, `N:${esc(n.family)};${esc(n.given)};${esc(n.middle)};${esc(n.prefix)};${esc(n.suffix)}`];
-    for (const p of c.phones ?? []) lines.push(`TEL;TYPE=${esc((p.type || 'cell').toUpperCase())}:${esc(p.number)}`);
-    for (const e of c.emails ?? []) lines.push(`EMAIL;TYPE=${esc((e.type || 'home').toUpperCase())}:${esc(e.address)}`);
+    for (const p of c.phones ?? []) {
+      const ph = typeof p === 'string' ? { number: p } : p ?? {};
+      lines.push(`TEL;TYPE=${esc((ph.type || 'cell').toUpperCase())}:${esc(ph.number)}`);
+    }
+    for (const e of c.emails ?? []) {
+      const em = typeof e === 'string' ? { address: e } : e ?? {};
+      lines.push(`EMAIL;TYPE=${esc((em.type || 'home').toUpperCase())}:${esc(em.address)}`);
+    }
     for (const a of c.addresses ?? []) lines.push(`ADR;TYPE=${esc((a.type || 'home').toUpperCase())}:;;${esc(a.street)};${esc(a.city)};${esc(a.region)};${esc(a.postcode)};${esc(a.country)}`);
     if (c.org) lines.push(`ORG:${esc(c.org)}`);
     if (c.birthday) lines.push(`BDAY:${esc(c.birthday)}`);
@@ -63,7 +73,7 @@ export function ics(rows, name = null) {
   return { bytes: Buffer.from(lines.map(fold).join('\r\n') + '\r\n'), type: 'text/calendar; charset=utf-8', ext: 'ics' };
 }
 
-// ---- a plain .zip (stored, no compression): enough for a folder of notes ----
+// ---- a .zip (stored, no compression): a folder of notes, or anything with a password ----
 const CRC = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -78,27 +88,84 @@ const crc32 = (b) => {
   for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 };
-export function zip(files) {
+/**
+ * WinZip AES-256 (AE-2) for one entry's bytes: salt (16) | password check (2) | AES-256-CTR data | HMAC-SHA1 (10).
+ * Opens with a password in 7-Zip, most Android file managers, and the zip tools on Mac and Linux.
+ */
+function aesEntry(bytes, password) {
+  const salt = randomBytes(16);
+  const k = pbkdf2Sync(Buffer.from(String(password).normalize('NFC')), salt, 1000, 66, 'sha1');
+  const encKey = k.subarray(0, 32);
+  const macKey = k.subarray(32, 64);
+  const check = k.subarray(64, 66);
+  // WinZip's CTR: a 16-byte little-endian counter starting at 1, each block encrypted with AES-256-ECB
+  const ecb = createCipheriv('aes-256-ecb', encKey, null);
+  ecb.setAutoPadding(false);
+  const blocks = Math.ceil(bytes.length / 16);
+  const counters = Buffer.alloc(blocks * 16);
+  for (let i = 0; i < blocks; i++) {
+    let n = i + 1;
+    for (let j = 0; j < 8 && n > 0; j++) {
+      counters[i * 16 + j] = n % 256;
+      n = Math.floor(n / 256);
+    }
+  }
+  const stream = ecb.update(counters);
+  const out = Buffer.alloc(bytes.length);
+  for (let i = 0; i < bytes.length; i++) out[i] = bytes[i] ^ stream[i];
+  const mac = createHmac('sha1', macKey).update(out).digest().subarray(0, 10);
+  return Buffer.concat([salt, check, out, mac]);
+}
+
+/** A .zip of [files]; with [password], every file in it is encrypted (AES-256). */
+export function zip(files, { password = null } = {}) {
+  const aes = !!password;
+  const extra = () => {
+    const e = Buffer.alloc(11);
+    e.writeUInt16LE(0x9901, 0); e.writeUInt16LE(7, 2); e.writeUInt16LE(2, 4); e.write('AE', 6, 'latin1'); e.writeUInt8(3, 8); e.writeUInt16LE(0, 9);
+    return e;
+  };
   const parts = [];
   const central = [];
   let offset = 0;
   for (const { name, bytes } of files) {
     const nb = Buffer.from(name);
-    const crc = crc32(bytes);
+    // AE-2 leaves the CRC out (the HMAC checks the data instead)
+    const crc = aes ? 0 : crc32(bytes);
+    const data = aes ? aesEntry(bytes, password) : bytes;
+    const ex = aes ? extra() : Buffer.alloc(0);
+    const flags = 0x0800 | (aes ? 1 : 0); // UTF-8 names; encrypted
+    const method = aes ? 99 : 0;
+    const version = aes ? 51 : 20;
     const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(0x0800, 6); // UTF-8 names
-    local.writeUInt32LE(crc, 14); local.writeUInt32LE(bytes.length, 18); local.writeUInt32LE(bytes.length, 22); local.writeUInt16LE(nb.length, 26);
-    parts.push(local, nb, bytes);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(version, 4); local.writeUInt16LE(flags, 6); local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14); local.writeUInt32LE(data.length, 18); local.writeUInt32LE(bytes.length, 22); local.writeUInt16LE(nb.length, 26); local.writeUInt16LE(ex.length, 28);
+    parts.push(local, nb, ex, data);
     const c = Buffer.alloc(46);
-    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8);
-    c.writeUInt32LE(crc, 16); c.writeUInt32LE(bytes.length, 20); c.writeUInt32LE(bytes.length, 24); c.writeUInt16LE(nb.length, 28); c.writeUInt32LE(offset, 42);
-    central.push(c, nb);
-    offset += 30 + nb.length + bytes.length;
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(version, 4); c.writeUInt16LE(version, 6); c.writeUInt16LE(flags, 8); c.writeUInt16LE(method, 10);
+    c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(bytes.length, 24); c.writeUInt16LE(nb.length, 28); c.writeUInt16LE(ex.length, 30); c.writeUInt32LE(offset, 42);
+    central.push(c, nb, ex);
+    offset += 30 + nb.length + ex.length + data.length;
   }
   const cd = Buffer.concat(central);
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, cd, end]);
+}
+
+/** The files in a .zip made by zip() without a password (stored, not compressed), to put them in an encrypted one. */
+export function unzipStored(buf) {
+  const files = [];
+  let at = 0;
+  while (at + 30 <= buf.length && buf.readUInt32LE(at) === 0x04034b50) {
+    const size = buf.readUInt32LE(at + 18);
+    const nameLen = buf.readUInt16LE(at + 26);
+    const extraLen = buf.readUInt16LE(at + 28);
+    const start = at + 30 + nameLen + extraLen;
+    files.push({ name: buf.subarray(at + 30, at + 30 + nameLen).toString('utf8'), bytes: buf.subarray(start, start + size) });
+    at = start + size;
+  }
+  return files;
 }
 
 /** A safe path inside a zip: no "..", no leading slash, nothing odd. */

@@ -118,6 +118,9 @@ export const CHILDREN = {
   places: ['places', 'listId'],
   contacts: ['contacts', 'group'],
 };
+/** The field naming the parent, for each collection that has children: child collection -> field. */
+const PARENT_FIELD = Object.fromEntries(Object.values(CHILDREN).map(([cc, field]) => [cc, field]));
+
 /** The parent of a child record: [collection, id], or null. */
 export function parentRef(coll, data) {
   for (const [pc, [cc, field]] of Object.entries(CHILDREN)) {
@@ -162,6 +165,14 @@ function openKeys(dataDir, tmpDir, env) {
     const k = readFileSync(env.PLENTY_DATA_KEY_FILE, 'utf8').trim();
     const key = Buffer.from(k, 'base64url');
     if (key.length !== 32) throw new Error('PLENTY_DATA_KEY_FILE must hold a 32-byte key in base64url.');
+    // Moving an existing server's key out: the file must hold the key keys.json has (copy its dataKey there),
+    // and then keys.json stops holding it, so the data disk alone can't be read. A different key is refused:
+    // it couldn't read anything already on the server.
+    if (data.dataKey) {
+      if (data.dataKey !== key.toString('base64url')) throw new Error(`PLENTY_DATA_KEY_FILE holds a different key from ${file}. To move the key off the data disk, put keys.json's dataKey in that file.`);
+      delete data.dataKey;
+      changed = true;
+    }
     data.dataKeyFromFile = true;
     data._key = key;
   } else {
@@ -227,6 +238,8 @@ CREATE TABLE IF NOT EXISTS feeds (token TEXT PRIMARY KEY, coll TEXT NOT NULL, id
 CREATE TABLE IF NOT EXISTS phone_backups (id TEXT PRIMARY KEY, device TEXT NOT NULL, app TEXT NOT NULL, made INTEGER NOT NULL, size INTEGER NOT NULL, name TEXT);
 CREATE TABLE IF NOT EXISTS file_refs (hash TEXT NOT NULL, coll TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (hash, coll, id));
 CREATE INDEX IF NOT EXISTS file_refs_record ON file_refs (coll, id);
+CREATE TABLE IF NOT EXISTS parents (coll TEXT NOT NULL, id TEXT NOT NULL, parent TEXT NOT NULL, PRIMARY KEY (coll, id));
+CREATE INDEX IF NOT EXISTS parents_parent ON parents (coll, parent);
 `;
 
 export function openStore(dataDir, { env = process.env, now = () => Date.now() } = {}) {
@@ -297,6 +310,21 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       }
     }
     meta.set('file-refs', true);
+  }
+  // 0.9.3: what each record is in, for every record already on the server
+  if (!meta.get('parents', false)) {
+    const add = db.prepare('INSERT OR REPLACE INTO parents (coll, id, parent) VALUES (?, ?, ?)');
+    for (const [cc, field] of Object.entries(PARENT_FIELD)) {
+      for (const r of db.prepare('SELECT coll, id, data FROM records WHERE coll = ? AND deleted = 0 AND data IS NOT NULL').all(cc)) {
+        try {
+          const p = JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8'))[field];
+          if (typeof p === 'string' && p) add.run(r.coll, r.id, p);
+        } catch {
+          // a record that can't be opened is in nothing
+        }
+      }
+    }
+    meta.set('parents', true);
   }
   const isAdmin = (person) => !!db.prepare('SELECT admin FROM people WHERE id = ?').get(person)?.admin;
   /** Does this person own it? Its owner does; for the household's things, every admin does. */
@@ -523,6 +551,12 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const blob = deleted ? null : seal(key, Buffer.from(JSON.stringify(data)), `${coll}/${id}`);
       // which files this record points at (who may download a file, and which files can go: see canReadFile, dropUnusedFiles)
       db.prepare('DELETE FROM file_refs WHERE coll = ? AND id = ?').run(coll, id);
+      // what it's in (a calendar, a list...), so re-sharing a parent finds its children without opening every record
+      if (PARENT_FIELD[coll]) {
+        db.prepare('DELETE FROM parents WHERE coll = ? AND id = ?').run(coll, id);
+        const p = !deleted && data ? data[PARENT_FIELD[coll]] : null;
+        if (typeof p === 'string' && p) db.prepare('INSERT INTO parents (coll, id, parent) VALUES (?, ?, ?)').run(coll, id, p);
+      }
       if (!deleted) {
         const add = db.prepare('INSERT OR IGNORE INTO file_refs (hash, coll, id) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM files WHERE hash = ?)');
         for (const h of fileHashesIn(data)) add.run(h, coll, id, h);
@@ -540,10 +574,11 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       // its children (a calendar's events, a list's to-dos...) are shared the same way
       if (prev && !deleted && prev.share !== share && CHILDREN[coll]) {
         const [cc, field] = CHILDREN[coll];
-        for (const k of db.prepare('SELECT * FROM records WHERE coll = ? AND deleted = 0').all(cc)) {
-          if (k.share === share) continue;
+        const kids = db.prepare('SELECT r.* FROM parents p JOIN records r ON r.coll = p.coll AND r.id = p.id WHERE p.coll = ? AND p.parent = ? AND r.deleted = 0').all(cc, id);
+        for (const k of kids) {
+          if (k.share === share || (cc === coll && k.id === id)) continue;
           const d = JSON.parse(open(key, k.data, `${k.coll}/${k.id}`).toString('utf8'));
-          if (d[field] === id && !(cc === coll && k.id === id)) S.putRecord({ coll: cc, id: k.id, owner: k.owner, share, deleted: false, data: d, by: k.by });
+          if (d[field] === id) S.putRecord({ coll: cc, id: k.id, owner: k.owner, share, deleted: false, data: d, by: k.by });
         }
       }
       // anyone it was taken from earlier: still gone (moves to this rev, so a phone that missed it still hears), or back
@@ -681,6 +716,12 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
         db.prepare('DELETE FROM files WHERE hash = ?').run(hash);
       }
       return unused.length;
+    },
+    /** Bytes one person's phones have put on the server: files they sent and their phones' backups. */
+    usedBy(person) {
+      const f = db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE owner = ?').get(person).n;
+      const b = db.prepare('SELECT COALESCE(SUM(b.size), 0) AS n FROM phone_backups b JOIN devices d ON d.id = b.device WHERE d.person = ?').get(person).n;
+      return f + b;
     },
     storage() {
       const f = db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM files').get().n;

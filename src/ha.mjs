@@ -70,7 +70,9 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
       }
     })();
     const old = cfg();
-    const t = String(tok ?? '').trim() || token(old);
+    // the token saved for one address is never sent to another: a new address needs the token pasted again
+    const t = String(tok ?? '').trim() || (old?.url === u ? token(old) : null);
+    if (!String(tok ?? '').trim() && old?.token && old.url !== u) throw new HttpError(400, 'ha-token', 'That\'s a new Home Assistant address: paste the long-lived access token again.');
     if (!t) throw new HttpError(400, 'ha-token', 'Paste a long-lived access token from your Home Assistant profile.');
     const found = await listsOf({ url: u }, t);
     const lists = {};

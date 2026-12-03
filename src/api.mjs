@@ -10,7 +10,7 @@ import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphra
 import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, viewOnlyShare, b64u, sha256, HOUSEHOLD } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
-import { toDownload, ics } from './download.mjs';
+import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
 export const VERSION = '0.9.2';
@@ -21,6 +21,11 @@ const COOKIE = 'plenty_session';
 const DUMMY_HASH = hashPassphrase('not-a-real-passphrase-0000');
 const NAME_MAX = 60;
 
+/** A contact's name in words, whether it's plain words or the phones' { display, given, family }. */
+export const nameText = (n) => (n && typeof n === 'object' ? String(n.display || [n.given, n.family].filter(Boolean).join(' ') || '') : String(n ?? ''));
+/** Phone numbers or emails as words, whether plain words or the phones' { number } / { address }. */
+const textsOf = (v, key) => (Array.isArray(v) ? v.map((x) => (x && typeof x === 'object' ? x[key] : x)).filter((x) => x != null && x !== '').map(String) : []);
+
 const cleanName = (n, what = 'name') => {
   const s = String(n ?? '').replace(/\s+/g, ' ').trim();
   if (!s) throw new HttpError(400, 'name', `Give it a ${what}.`);
@@ -28,7 +33,7 @@ const cleanName = (n, what = 'name') => {
   return s;
 };
 
-export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false, updater = null } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false, updater = null, storageLimit = 0 } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   /**
    * Who is asking. Proxy headers are only believed with PLENTY_TRUST_PROXY, and only when the connection itself
@@ -242,7 +247,14 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   // The page asks for a sign-in QR code and shows it; an admin's phone scans it and says yes; the page (which
   // alone holds the second half, the poll key) then gets its session. A photo of the QR code is no use without
   // the page that asked for it, and only a phone of an admin can say yes.
-  const qr = new Map(); // id -> { code hash, poll hash, expires, person, ip }
+  const qr = new Map(); // id -> { code hash, poll hash, expires, person, ip, home, browser }
+  /** "Firefox on Windows": enough for someone to recognise their own computer. */
+  const browserOf = (ua) => {
+    const u = String(ua ?? '');
+    const b = /Edg\//.test(u) ? 'Edge' : /OPR\/|Opera/.test(u) ? 'Opera' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'A web browser';
+    const os = /Windows/.test(u) ? 'Windows' : /Android/.test(u) ? 'Android' : /iPhone|iPad/.test(u) ? 'iPhone or iPad' : /Mac OS X|Macintosh/.test(u) ? 'a Mac' : /CrOS/.test(u) ? 'a Chromebook' : /Linux/.test(u) ? 'Linux' : null;
+    return os ? `${b} on ${os}` : b;
+  };
   const QR_TTL = 120_000;
   const hashOf = (x) => createHash('sha256').update(String(x)).digest();
   const sameHash = (a, b) => a.length === b.length && timingSafeEqual(a, b);
@@ -252,10 +264,14 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     slowDown(ip);
     for (const [k, v] of qr) if (v.expires < now()) qr.delete(k);
     if (qr.size > 200) throw new HttpError(429, 'slow', 'Too many sign-in codes at once. Wait a minute.');
+    // Phishing: someone outside could open this page, and send an admin the code's link to tap. So from away
+    // it only works if an admin turned it on, and the phone says where and what is asking before it says yes.
+    const home = isHomeAddress(ip);
+    if (!home && !S.house().signInAway) throw new HttpError(403, 'away', 'Signing in with a phone only works at home. Sign in with your name and passphrase, or an admin can allow it from away in Settings.');
     const id = b64u(randomBytes(9));
     const code = b64u(randomBytes(18));
     const poll = b64u(randomBytes(24));
-    qr.set(id, { code: hashOf(code), poll: hashOf(poll), expires: now() + QR_TTL, person: null, ip });
+    qr.set(id, { code: hashOf(code), poll: hashOf(poll), expires: now() + QR_TTL, person: null, ip, home, browser: browserOf(req.headers['user-agent']) });
     const link = `plentyconnect://signin?${new URLSearchParams({ s: S.serverId, q: `${id}.${code}` })}`;
     return { id, poll, link, expires: now() + QR_TTL };
   });
@@ -271,6 +287,19 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     newSession(res, req, who.id);
     S.note('signed-in', { person: who.id, by: 'phone' });
     return { ok: true, person: personOut(who) };
+  });
+  /** What's asking to sign in, for the phone to show before it says yes (and nothing is used up). */
+  on('POST', '/api/v1/qr/peek', 'phone', ({ dev, body, ip }) => {
+    const who = S.person(dev.person);
+    if (!who?.admin) throw new HttpError(403, 'admin', 'Only admins can sign in to the web page. An admin can make you one.');
+    slowDown(ip);
+    const [id, code] = String(body.code ?? '').split('.');
+    const p = id ? qr.get(id) : null;
+    if (!p || p.expires < now() || !sameHash(hashOf(code ?? ''), p.code) || p.person) {
+      failed(ip);
+      throw new HttpError(404, 'qr', 'That sign-in code has run out. Show a new one on the web page.');
+    }
+    return { browser: p.browser, home: p.home, address: p.ip, expires: p.expires };
   });
   /** An admin's phone says yes to a sign-in QR code it scanned. */
   on('POST', '/api/v1/qr/approve', 'phone', ({ dev, body, ip }) => {
@@ -300,31 +329,31 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const dev = body.device ?? {};
     checkPublicKey(dev.pub);
     const devName = cleanName(dev.name, 'phone name');
-    // A code made for someone joins as them; any other code always makes a new person. (A phone can't pick
-    // an existing person itself, or anyone with a code could join as someone else and see their things.)
-    let person = inv.person ? S.person(inv.person) : null;
-    if (inv.person && !person) throw new HttpError(403, 'code', "The person that code was made for isn't on this server any more.");
-    // someone in the recycle bin, given a QR code again: back on the server, their data kept
-    if (person?.gone) {
-      S.bringBack(person.id);
-      S.note('person-back', { person: person.id, by: 'joined again' });
-    }
-    if (!person) {
-      person = S.addPerson(cleanName(body.name, 'name'));
-      ha?.personAdded?.(person.id);
-    }
-    const app = String(dev.app ?? '').slice(0, 40) || null;
-    const version = String(dev.version ?? '').slice(0, 20) || null;
-    // the same app on the same phone, back again: its old record (and everything it put on the server) is its own again
-    const back = S.reviveDevice({ person: person.id, app, grp: groupOf(dev.group), pub: dev.pub });
-    const d = back ?? S.addDevice({ person: person.id, name: devName, pub: dev.pub, app, version, grp: groupOf(dev.group) });
-    if (back) S.touchDevice(d.id, { app, version });
-    if (!S.useInvite(body.code, d.id)) {
-      if (back) S.removeDevice(d.id);
-      throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
-    }
+    // All or nothing: a code someone else used a moment ago leaves no half-made person or phone behind.
+    const { person, d, back, isNew } = S.tx(() => {
+      // A code made for someone joins as them; any other code always makes a new person. (A phone can't pick
+      // an existing person itself, or anyone with a code could join as someone else and see their things.)
+      let person = inv.person ? S.person(inv.person) : null;
+      if (inv.person && !person) throw new HttpError(403, 'code', "The person that code was made for isn't on this server any more.");
+      // someone in the recycle bin, given a QR code again: back on the server, their data kept
+      if (person?.gone) {
+        S.bringBack(person.id);
+        S.note('person-back', { person: person.id, by: 'joined again' });
+      }
+      const isNew = !person;
+      if (!person) person = S.addPerson(cleanName(body.name, 'name'));
+      const app = String(dev.app ?? '').slice(0, 40) || null;
+      const version = String(dev.version ?? '').slice(0, 20) || null;
+      // the same app on the same phone, back again: its old record (and everything it put on the server) is its own again
+      const back = S.reviveDevice({ person: person.id, app, grp: groupOf(dev.group), pub: dev.pub });
+      const d = back ?? S.addDevice({ person: person.id, name: devName, pub: dev.pub, app, version, grp: groupOf(dev.group) });
+      if (back) S.touchDevice(d.id, { app, version });
+      if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
+      return { person, d, back, isNew };
+    });
+    if (isNew) ha?.personAdded?.(person.id);
     S.note(back ? 'phone-rejoined' : 'phone-joined', { device: d.id, person: person.id, ip });
-    return { ok: true, serverId: S.serverId, deviceId: d.id, deviceName: d.name, person: personOut(person), house: h.name, addresses: addresses(), box: S.boxKey.pub };
+    return { ok: true, serverId: S.serverId, deviceId: d.id, deviceName: d.name, person: personOut(S.person(person.id)), house: h.name, addresses: addresses(), box: S.boxKey.pub };
   });
   /**
    * Before joining: what the code is for, so the join screen can say "Joining Home as Declan" with the name filled
@@ -448,8 +477,18 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { results, rev: S.rev() };
   });
 
+  /** Each person's room on the server (PLENTY_STORAGE_PER_PERSON_GB, 0 for no limit), so one phone can't fill the disk. */
+  const roomFor = (person, more) => {
+    if (!storageLimit) return;
+    const used = S.usedBy(person);
+    if (used + more > storageLimit) {
+      const gb = (n) => `${Math.round((n / 1024 ** 3) * 10) / 10} GB`;
+      throw new HttpError(507, 'full', `Your space on the server is full (${gb(used)} of ${gb(storageLimit)}). Delete some recordings or pictures, or ask an admin to give everyone more room.`);
+    }
+  };
   on('PUT', '/api/v1/files', 'phone-raw', ({ dev, raw, req }) => {
     if (!raw.length) throw new HttpError(400, 'empty', 'That file is empty.');
+    roomFor(dev.person, raw.length);
     const hash = S.putFile(raw, { type: String(req.headers['x-plenty-type'] ?? req.headers['content-type'] ?? 'application/octet-stream').slice(0, 100), owner: dev.person });
     return { hash, size: raw.length };
   });
@@ -528,6 +567,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       counts,
       collections: COLLECTIONS,
       backups: h.backups,
+      signInAway: !!h.signInAway,
     };
   });
 
@@ -551,6 +591,15 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     h.away = away.value;
     S.setHouse(h);
     return { ok: true, addresses: addresses() };
+  });
+
+  /** Signing in to this page with a phone from away from home (off unless an admin turns it on). */
+  on('PUT', '/api/v1/web/signin-away', 'web', ({ body, me }) => {
+    const h = S.house();
+    h.signInAway = body.on === true;
+    S.setHouse(h);
+    S.note('signin-away', { on: h.signInAway, by: me.id });
+    return { ok: true, on: h.signInAway };
   });
 
   on('PATCH', '/api/v1/web/phones/(dev_[A-Za-z0-9_-]{12})', 'web', ({ m, body }) => {
@@ -628,9 +677,14 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     todo: { prefix: 'list', make: (b, old) => ({ ...(old ?? {}), kind: 'list', name: cleanName(b.name ?? old?.name, 'list name'), list: cleanName(b.name ?? old?.name, 'list name'), color: colorOf(b.color) ?? old?.color ?? null }) },
     contacts: {
       prefix: 'fam',
+      // the same shape the phones write (FamilyContacts), so a contact changed on either side reads the same on both
       make: (b, old) => {
         const strs = (v, max) => (Array.isArray(v) ? v.map((x) => String(x ?? '').trim()).filter(Boolean).slice(0, 10).map((x) => x.slice(0, max)) : null);
-        return { ...(old ?? {}), name: cleanName(b.name ?? old?.name, 'name'), phones: strs(b.phones, 40) ?? old?.phones ?? [], emails: strs(b.emails, 120) ?? old?.emails ?? [], notes: b.notes != null ? String(b.notes).slice(0, 5000) : old?.notes ?? '', family: true };
+        const display = cleanName(b.name ?? nameText(old?.name), 'name');
+        const [given, ...rest] = display.split(' ');
+        const phones = (strs(b.phones, 40) ?? textsOf(old?.phones, 'number')).map((number) => ({ type: 'mobile', number }));
+        const emails = (strs(b.emails, 120) ?? textsOf(old?.emails, 'address')).map((address) => ({ type: 'home', address }));
+        return { ...(old ?? {}), name: { display, given, family: rest.join(' ') }, phones, emails, notes: b.notes != null ? String(b.notes).slice(0, 5000) : old?.notes ?? '', family: true };
       },
     },
   };
@@ -658,7 +712,10 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   on('GET', '/api/v1/web/items/([a-z]+)/([A-Za-z0-9_.:-]{1,128})', 'web', ({ m }) => {
     kindOf(m[1]);
     const r = itemOf(m[1], m[2]);
-    return { id: r.id, share: r.share, label: shareLabel(r.owner, r.share), data: S.readData(r), updated: r.updated };
+    const d = S.readData(r);
+    // the web page's form takes words: a contact's name, numbers and emails as the phones keep them, in words
+    const data = m[1] === 'contacts' ? { ...d, name: nameText(d.name), phones: textsOf(d.phones, 'number'), emails: textsOf(d.emails, 'address') } : d;
+    return { id: r.id, share: r.share, label: shareLabel(r.owner, r.share), data, updated: r.updated };
   });
   on('PATCH', '/api/v1/web/items/([a-z]+)/([A-Za-z0-9_.:-]{1,128})', 'web', ({ m, body, dev }) => {
     const k = kindOf(m[1]);
@@ -774,6 +831,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const app = String(query.get('app') ?? '');
     if (!/^[a-z]{2,20}$/.test(app)) throw new HttpError(400, 'app', 'Say which app the backup is from.');
     if (!raw.length) throw new HttpError(400, 'empty', 'That backup is empty.');
+    roomFor(dev.person, raw.length);
     const id = S.putPhoneBackup(dev.id, app, raw, String(query.get('name') ?? '').slice(0, 120) || null, 10);
     return { id };
   });
@@ -912,7 +970,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const coll = m[1];
     if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
     const n = names();
-    const label = (d) => String(d.name ?? d.title ?? d.path ?? d.list ?? d.number ?? '').slice(0, 120);
+    const label = (d) => (nameText(d.name) || String(d.title ?? d.path ?? d.list ?? d.number ?? '')).slice(0, 120);
     const items = S.allVisible('*', coll).map((r) => {
       const s = parseShare(r.share);
       return {
@@ -1031,14 +1089,25 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   /** Download one kind of data: everything on the server, or one person's. */
-  on('GET', '/api/v1/web/download/([a-z]+)', 'web', ({ m, query }) => {
-    const coll = m[1];
+  const download = (coll, person, password, me) => {
     if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
-    const person = query.get('person') || '*';
     if (person !== '*' && !S.person(person)) throw new HttpError(404, 'not-found', "That person isn't on this server.");
     const rows = S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person);
     const out = toDownload(coll, rows, (h) => S.getFile(h));
-    return { $file: out.bytes, type: out.type, name: `plenty-${coll}-${new Date(now()).toISOString().slice(0, 10)}.${out.ext}` };
+    const name = `plenty-${coll}-${new Date(now()).toISOString().slice(0, 10)}.${out.ext}`;
+    S.note('downloaded', { coll, person, by: me?.id ?? null, password: !!password });
+    if (!password) return { $file: out.bytes, type: out.type, name };
+    // with a password: the same file inside a .zip encrypted with AES-256 (a .zip already: its files encrypted instead)
+    const files = out.ext === 'zip' ? unzipStored(out.bytes) : [{ name, bytes: out.bytes }];
+    return { $file: zip(files, { password }), type: 'application/zip', name: out.ext === 'zip' ? name : `${name}.zip` };
+  };
+  on('GET', '/api/v1/web/download/([a-z]+)', 'web', ({ m, query, me }) => download(m[1], query.get('person') || '*', null, me));
+  /** The same, with a password (sent in the body, so it isn't in the address or the server's log). */
+  on('POST', '/api/v1/web/download/([a-z]+)', 'web', ({ m, body, me }) => {
+    const password = body.password == null || body.password === '' ? null : String(body.password);
+    if (password != null && password.length < 8) throw new HttpError(400, 'password', 'Use at least 8 characters for the password.');
+    if (password != null && password.length > 200) throw new HttpError(400, 'password', 'Keep the password under 200 characters.');
+    return download(m[1], String(body.person ?? '*') || '*', password, me);
   });
 
   // ---------------------------------------------------------------- dispatch

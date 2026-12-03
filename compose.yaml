@@ -20,6 +20,8 @@ services:
       # Behind Cloudflare Tunnel: "cloudflare". Behind your own reverse proxy: "1". Then remove "ports:" above,
       # so nothing reaches the server around the proxy.
       # PLENTY_TRUST_PROXY: "cloudflare"
+      # Keep the data key off the data disk (see docs/configuration.md): a copy of ./data alone then can't be read.
+      # PLENTY_DATA_KEY_FILE: /run/secrets/plenty-data-key
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     volumes:
