@@ -26,8 +26,10 @@ The phone makes its own P-256 key pair (Android Keystore; the private key never 
 ```
 POST /api/v1/join
 { "code": "...", "name": "Jess",            // a new person, or "person": "<id>" for an existing one
-  "device": { "name": "Jess's phone", "pub": "<SPKI, base64url>", "app": "talk", "version": "0.1.0", "group": "<Android ID>" } }
--> { serverId, deviceId, deviceName, person: { id, name, admin }, house, addresses: { home, away }, box: "<server key>" }
+  "device": { "name": "Jess's phone", "pub": "<SPKI, base64url>", "app": "talk", "version": "0.1.0", "group": "<Android ID>",
+              "install": "<this install's own id>" } }
+-> { serverId, deviceId, deviceName, person: { id, name, admin }, house, addresses: { home, away }, box: "<server key>",
+     restore: [ <where this app can take its things back from, see below> ] }
 ```
 
 A code made for a person (on the web page, "Add a device" for Declan) joins that person; otherwise the phone gives a name.
@@ -84,11 +86,12 @@ Refused (401): clock more than 10 minutes out (`clock`), nonce reused (`replay`)
 
 | Call | What |
 |---|---|
-| `GET /api/v1/hello?app=&version=` | Who I am, the household's people (for sharing), addresses, current `rev` |
+| `GET /api/v1/hello?app=&version=&group=&install=` | Who I am (`you.prefix`), the household's people (for sharing), addresses, current `rev`, what I can take back (`restore`) |
 | `GET /api/v1/sync?c=contacts,calls&since=<rev>&limit=500` | Changes after `since` that this person can see. `{ changes, until, more }`. Keep asking with `since=until` while `more`. |
 | `POST /api/v1/sync` `{ changes: [...] }` | Send changes (max 1000). Each result is `{ok, rev}`, `{conflict, current}` or `{error}` |
 | `PUT /api/v1/files` (raw bytes, `Content-Type`) | Store a picture or attachment, `{ hash }` (sha256, base64url) |
 | `GET /api/v1/files/<hash>` | Get it back |
+| `POST /api/v1/move` `{ moves }` | Take things over from an old install or phone (0.11, see the end) |
 | `POST /api/v1/leave` `{ all }` | This app leaves the server; with `all: true`, every Plenty app on this phone |
 | `POST /api/v1/join-codes` `{ apps }` | Join-once codes for the other Plenty apps on this phone |
 | `GET /api/v1/history/notes/<id>` | Old versions of a note (kept 30 days), newest first |
@@ -194,5 +197,45 @@ Every error is `{ error: <code>, message: <plain words to show the person> }` wi
   `records` (how many things they own). The server deletes anyone whose `deleteAt` has passed, once a minute.
 - An app joining again on a phone it was on before (same phone group, person and app) gets its old device record
   back, with the new key, so what it already put on the server is still its own and nothing is copied. The old key
-  stays shut out.
+  stays shut out. From 0.11 only the **same install** does (see below).
 - Device lists asked for from a phone mark that phone's entry `here: true`, so it isn't offered for removing.
+
+## Reinstalls, the new app ID and new phones: your things come back (0.11)
+
+Each app names the records it sends `<device id, first 12 characters>.<the phone's own id>`. The phone's own ids are
+its database's, so a reinstalled app numbers its things from 1 again. Before 0.11 a reinstall on the same phone was
+given the old install's device back, thought the old install's things were its own and already on the phone, skipped
+them, and wrote its new things over them.
+
+- **`install`**: each app makes a random id once (16–64 characters of `A–Z a–z 0–9 _ -`) and keeps it until it's
+  uninstalled. It's sent when joining (`device.install`) and with `hello` (`?install=`).
+- **The same install** joining again (it left, or was removed) gets its old device back, as before.
+- **A new install** (reinstalled, or the new app ID, on the same phone: the same `group`, person and app) gets a device
+  of its own, and the old installs of that app on that phone are **replaced**: taken off the server (their requests get
+  401 `replaced`), left out of the phone lists, and never "your other phone". A reinstall that joined on 0.10 (two
+  devices for one app on one phone) is sorted out the same way the first time the 0.11 app says `hello` with its install.
+- **`restore`** (in the join answer and in `hello`): where this app can take its things back from: the person's devices
+  for the same app that are off the server (replaced, left or removed) and still own things there.
+  `[{ prefix: "dev_abcdefgh.", name, removed, replaced, samePhone, records }]`.
+- **`you.prefix`** (in `hello`): the start of this device's own record ids.
+
+### Taking things over
+
+The app pulls from `since=0`, and for each record it owns whose id starts with a `restore` prefix (or with its own
+prefix, but isn't on the phone and wasn't sent from it: a reinstall that joined on 0.10 was given its old device),
+it makes the thing again on the phone, then moves the record onto its own name:
+
+```
+POST /api/v1/move  { moves: [{ c, from, to }] }        (max 1000)
+-> { results: [{ c, from, to, ok, rev, merged } | { c, from, to, error }], rev }
+```
+
+- `from`: a record this person owns, from a `restore` prefix or this device's own. `to`: an id starting with this
+  device's prefix. Errors: `bad`, `not-yours` (someone else's, or a phone of yours that's still on the server: a
+  phone of its own), `gone`, `taken` (`to` is someone else's).
+- The record keeps its data, owner, sharing, history (notes' old versions) and calendar link. What's inside it comes
+  with it: a calendar's events, a list's to-dos and places, a folder's notes, a group's contacts, and the meals on the
+  meal plan that use a recipe now name `to`. Move parents before what's in them.
+- If `to` is already there (the app made the same thing again before restoring, like the default "Local calendar"),
+  the two are **merged**: `from` goes (its copy is kept in `to`'s versions), and what was inside it moves to `to`.
+- Every phone that could see `from` is told it's deleted, and gets `to` as a new record.

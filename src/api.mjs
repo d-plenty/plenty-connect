@@ -7,7 +7,7 @@
 import { fingerprint } from './box.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
-import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, viewOnlyShare, b64u, sha256, HOUSEHOLD } from './store.mjs';
+import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, viewOnlyShare, b64u, sha256, HOUSEHOLD, prefixOf } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
 import { toDownload, ics, zip, unzipStored } from './download.mjs';
@@ -151,6 +151,13 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     const x = String(g ?? '').trim();
     return /^[A-Za-z0-9_-]{8,128}$/.test(x) ? b64u(sha256(`${S.serverId}\n${x}`)).slice(0, 22) : null;
   };
+  /** Which install of an app a phone is (0.11 apps make a random one, kept until the app is uninstalled). */
+  const installOf = (x) => {
+    const v = String(x ?? '').trim();
+    return /^[A-Za-z0-9_-]{16,64}$/.test(v) ? v : null;
+  };
+  /** Where this app can take its things back from: its old installs on this phone, and the person's old phones. */
+  const restoreOut = (deviceId) => S.restoreSources(deviceId).map((x) => ({ prefix: x.prefix, name: x.name, removed: x.removed, replaced: x.replaced, samePhone: x.samePhone, records: x.records }));
   /** Shown on phones and the web page: who something is shared with, in words. */
   const names = () => Object.fromEntries(S.people().map((p) => [p.id, p.name]));
   const listNames = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
@@ -330,7 +337,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     checkPublicKey(dev.pub);
     const devName = cleanName(dev.name, 'phone name');
     // All or nothing: a code someone else used a moment ago leaves no half-made person or phone behind.
-    const { person, d, back, isNew } = S.tx(() => {
+    const { person, d, back, isNew, replaced } = S.tx(() => {
       // A code made for someone joins as them; any other code always makes a new person. (A phone can't pick
       // an existing person itself, or anyone with a code could join as someone else and see their things.)
       let person = inv.person ? S.person(inv.person) : null;
@@ -344,16 +351,20 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
       if (!person) person = S.addPerson(cleanName(body.name, 'name'));
       const app = String(dev.app ?? '').slice(0, 40) || null;
       const version = String(dev.version ?? '').slice(0, 20) || null;
-      // the same app on the same phone, back again: its old record (and everything it put on the server) is its own again
-      const back = S.reviveDevice({ person: person.id, app, grp: groupOf(dev.group), pub: dev.pub });
-      const d = back ?? S.addDevice({ person: person.id, name: devName, pub: dev.pub, app, version, grp: groupOf(dev.group) });
+      const install = installOf(dev.install);
+      // the same install of the app on the same phone, back again (it left, or was removed): its old record (and
+      // everything it put on the server) is its own again
+      const back = S.reviveDevice({ person: person.id, app, grp: groupOf(dev.group), pub: dev.pub, install });
+      const d = back ?? S.addDevice({ person: person.id, name: devName, pub: dev.pub, app, version, grp: groupOf(dev.group), install });
       if (back) S.touchDevice(d.id, { app, version });
       if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
-      return { person, d, back, isNew };
+      // 0.11: a new install (reinstalled, or the new app ID) takes over from the old one on this phone
+      const replaced = !back && install ? S.replaceDevices(d.id) : [];
+      return { person, d, back, isNew, replaced };
     });
     if (isNew) ha?.personAdded?.(person.id);
-    S.note(back ? 'phone-rejoined' : 'phone-joined', { device: d.id, person: person.id, ip });
-    return { ok: true, serverId: S.serverId, deviceId: d.id, deviceName: d.name, person: personOut(S.person(person.id)), house: h.name, addresses: addresses(), box: S.boxKey.pub };
+    S.note(back ? 'phone-rejoined' : 'phone-joined', { device: d.id, person: person.id, ip, ...(replaced.length ? { replaced } : {}) });
+    return { ok: true, serverId: S.serverId, deviceId: d.id, deviceName: d.name, person: personOut(S.person(person.id)), house: h.name, addresses: addresses(), box: S.boxKey.pub, restore: restoreOut(d.id) };
   });
   /**
    * Before joining: what the code is for, so the join screen can say "Joining Home as Declan" with the name filled
@@ -376,13 +387,23 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   on('GET', '/api/v1/hello', 'phone', ({ dev, query }) => {
     const h = S.house();
     S.touchDevice(dev.id, { app: query.get('app') || undefined, version: query.get('version') || undefined, grp: groupOf(query.get('group')) ?? undefined });
+    // 0.11 apps say which install they are. One that joined before it said (a reinstall that joined on 0.10 as a
+    // second device beside the old install) takes over from the old installs of the same app on this phone now.
+    const install = installOf(query.get('install'));
+    if (install && !dev.install) {
+      S.setInstall(dev.id, install);
+      const replaced = S.replaceDevices(dev.id);
+      if (replaced.length) S.note('phone-replaced', { device: dev.id, replaced });
+    }
     const me = S.device(dev.id);
     return {
       serverId: S.serverId,
       version: VERSION,
       box: S.boxKey.pub,
       house: h.name,
-      you: { device: dev.id, deviceName: me?.name ?? null, person: personOut(S.person(dev.person)), apps: S.sameDevice(dev.id).map((d) => ({ app: d.app, version: d.version, synced: d.synced })) },
+      you: { device: dev.id, prefix: prefixOf(dev.id), deviceName: me?.name ?? null, person: personOut(S.person(dev.person)), apps: S.sameDevice(dev.id).map((d) => ({ app: d.app, version: d.version, synced: d.synced })) },
+      // 0.11: what this app can take over from its old installs and phones (ConnectRestore)
+      restore: restoreOut(dev.id),
       people: active().map(personOut),
       addresses: addresses(),
       rev: S.rev(),
@@ -527,6 +548,40 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     const f = S.canReadFile(dev.person, m[1]) ? S.getFile(m[1]) : null;
     if (!f) throw new HttpError(404, 'not-found', "That file isn't on the server.");
     return { $file: f.bytes, type: f.type || 'application/octet-stream' };
+  });
+
+  /**
+   * 0.11, taking things over (ConnectRestore): a new install of an app moves what its old install (or an old phone of
+   * the same person) sent onto its own name, once it has made each thing again on the phone. Only things the person
+   * owns, only from their devices that are off the server (replaced, left or removed) or from this device itself, and
+   * only to an id of this device's own. { moves: [{ c, from, to }] } -> { results: [{ ok, rev, merged } | { error }] }
+   */
+  on('POST', '/api/v1/move', 'phone', ({ dev, body }) => {
+    const list = Array.isArray(body.moves) ? body.moves : null;
+    if (!list) throw new HttpError(400, 'moves', 'Send { moves: [...] }.');
+    if (list.length > 1000) throw new HttpError(413, 'too-many', 'Send at most 1000 moves at a time.');
+    const own = prefixOf(dev.id);
+    const mine = new Set(S.restoreSources(dev.id).map((x) => x.prefix));
+    const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+    const results = S.tx(() => list.map((mv) => {
+      const c = String(mv?.c ?? '');
+      const from = String(mv?.from ?? '');
+      const to = String(mv?.to ?? '');
+      if (!isCollection(c) || !ID.test(from) || !ID.test(to) || !to.startsWith(own)) return { c, from, to, error: 'bad' };
+      if (!(from.startsWith(own) || (from[12] === '.' && mine.has(prefixOf(from))))) return { c, from, to, error: 'not-yours' };
+      const r = S.getRecord(c, from);
+      if (!r || r.deleted) return { c, from, to, error: 'gone' };
+      if (r.owner !== dev.person) return { c, from, to, error: 'not-yours' };
+      if (from === to) return { c, from, to, ok: true, rev: r.rev, merged: false };
+      const t = S.getRecord(c, to);
+      if (t && !t.deleted && t.owner !== dev.person) return { c, from, to, error: 'taken' };
+      const out = S.moveRecord(c, from, to, dev.id);
+      return { c, from, to, ok: true, rev: out.rev, merged: out.merged };
+    }));
+    const moved = results.filter((x) => x.ok && x.from !== x.to).length;
+    if (moved) S.note('records-moved', { device: dev.id, moved });
+    S.touchDevice(dev.id, { synced: now() });
+    return { results, rev: S.rev() };
   });
 
   /**

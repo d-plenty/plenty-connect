@@ -123,6 +123,17 @@ export const CHILDREN = {
 /** The field naming the parent, for each collection that has children: child collection -> field. */
 const PARENT_FIELD = Object.fromEntries(Object.values(CHILDREN).map(([cc, field]) => [cc, field]));
 
+/**
+ * What points at a record of each collection by its id, for moving a record (store.moveRecord): its children, and
+ * the meals on the meal plan that use a recipe. collection -> [[collection, field], ...]
+ */
+export const REFERS = {
+  ...Object.fromEntries(Object.entries(CHILDREN).map(([pc, ref]) => [pc, [ref]])),
+  recipes: [['mealplan', 'recipe']],
+};
+/** The start of the ids of the records a device sends (ConnectPush: the device id's first 12 characters and a dot). */
+export const prefixOf = (deviceId) => `${String(deviceId).slice(0, 12)}.`;
+
 /** The parent of a child record: [collection, id], or null. */
 export function parentRef(coll, data) {
   for (const [pc, [cc, field]] of Object.entries(CHILDREN)) {
@@ -263,6 +274,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
   if (!hasColumn('people', 'leave_at')) db.exec('ALTER TABLE people ADD COLUMN leave_at INTEGER');
   // 0.9.1: someone who left, or was removed by an admin, with their data kept (or waiting to be deleted)
   if (!hasColumn('people', 'gone')) db.exec('ALTER TABLE people ADD COLUMN gone INTEGER');
+  // 0.11: which install of an app a device is (a random id the app makes once, lost when it's uninstalled), and the
+  // device that took over from it (a reinstall or the new app ID on the same phone)
+  if (!hasColumn('devices', 'install')) db.exec('ALTER TABLE devices ADD COLUMN install TEXT');
+  if (!hasColumn('devices', 'replaced_by')) db.exec('ALTER TABLE devices ADD COLUMN replaced_by TEXT');
   // 0.9.4: when a file stopped being used by anything (null while something uses it), so it waits 30 days, as long as
   // the phones' recycle bins: a card or recording put back from a bin still has its picture or sound
   if (!hasColumn('files', 'unused')) {
@@ -335,6 +350,18 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     }
     meta.set('parents', true);
   }
+  /** A record's old versions, given to another id: each is sealed to its record's id, so it's sealed again. */
+  const moveVersions = (coll, from, to) => {
+    const put = db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const v of db.prepare('SELECT rev, saved, by, data FROM versions WHERE coll = ? AND id = ?').all(coll, from)) {
+      try {
+        put.run(coll, to, v.rev, v.saved, v.by, seal(key, open(key, v.data, `${coll}/${from}`), `${coll}/${to}`));
+      } catch {
+        // one that can't be opened stays behind (and goes with the rest in 30 days)
+      }
+    }
+    db.prepare('DELETE FROM versions WHERE coll = ? AND id = ?').run(coll, from);
+  };
   const isAdmin = (person) => !!db.prepare('SELECT admin FROM people WHERE id = ?').get(person)?.admin;
   /** Does this person own it? Its owner does; for the household's things, every admin does. */
   const owns = (person, owner) => owner === person || (owner === HOUSEHOLD && isAdmin(person));
@@ -474,10 +501,13 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const d = db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
       return d ? { ...d, apps: JSON.parse(d.apps) } : null;
     },
-    /** [grp]: the phone's group (its Android ID, which every Plenty app on it shares), hashed with this server's id. */
-    addDevice({ person, name, pub, app, version, grp = null }) {
+    /**
+     * [grp]: the phone's group (its Android ID, which every Plenty app on it shares), hashed with this server's id.
+     * [install]: which install of the app this is (0.11 apps; null from older ones).
+     */
+    addDevice({ person, name, pub, app, version, grp = null, install = null }) {
       const id = newId('dev', 9);
-      db.prepare('INSERT INTO devices (id, person, name, pub, app, version, apps, added, grp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, person, name, pub, app ?? null, version ?? null, JSON.stringify(app ? { [app]: version ?? null } : {}), now(), grp);
+      db.prepare('INSERT INTO devices (id, person, name, pub, app, version, apps, added, grp, install) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, person, name, pub, app ?? null, version ?? null, JSON.stringify(app ? { [app]: version ?? null } : {}), now(), grp, install);
       // the phone already has a name here (another of its apps joined first): use that one
       const named = grp ? db.prepare('SELECT name FROM devices WHERE grp = ? AND person = ? AND id != ? AND removed IS NULL ORDER BY added LIMIT 1').get(grp, person, id) : null;
       if (named) db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(named.name, id);
@@ -487,9 +517,15 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
      * An app joining again on a phone it was on before (it was removed, or left): its old record comes back with the
      * new key, so what it already put on the server is still its own (no copies). The old key stays shut out.
      */
-    reviveDevice({ person, app, grp, pub }) {
+    reviveDevice({ person, app, grp, pub, install = null }) {
       if (!grp || !app) return null;
-      const old = db.prepare('SELECT id FROM devices WHERE grp = ? AND person = ? AND app = ? AND removed IS NOT NULL ORDER BY removed DESC LIMIT 1').get(grp, person, app);
+      // 0.11: only the same install. A reinstall (or the new app ID) starts its own ids again from 1, so giving it
+      // the old device's name for its records would have it write over what the old install sent. It gets a device
+      // of its own instead, and takes the old one's things over with ConnectRestore (see replaceDevices, move).
+      // Apps from before 0.11 don't say which install they are: they're treated as before.
+      const old = install
+        ? db.prepare('SELECT id FROM devices WHERE grp = ? AND person = ? AND app = ? AND install = ? AND removed IS NOT NULL AND replaced_by IS NULL ORDER BY removed DESC LIMIT 1').get(grp, person, app, install)
+        : db.prepare('SELECT id FROM devices WHERE grp = ? AND person = ? AND app = ? AND removed IS NOT NULL AND replaced_by IS NULL ORDER BY removed DESC LIMIT 1').get(grp, person, app);
       if (!old) return null;
       db.prepare('UPDATE devices SET pub = ?, removed = NULL, added = ? WHERE id = ?').run(pub, now(), old.id);
       // the phone's name: the one its other apps have now, if any
@@ -516,6 +552,88 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     },
     removeDevice(id) {
       db.prepare('UPDATE devices SET removed = ? WHERE id = ? AND removed IS NULL').run(now(), id);
+    },
+    /** Which install a device is, learnt from a 0.11 app on a device that joined before it said. */
+    setInstall(id, install) {
+      db.prepare('UPDATE devices SET install = ? WHERE id = ? AND install IS NULL').run(install, id);
+    },
+    /**
+     * A new install of an app on a phone (reinstalled, or the new app ID) takes over from the old installs of the same
+     * app on the same phone, for the same person: they're taken off (their keys stop working) and marked as replaced by
+     * [newId], so they don't show as "your other phone" and the new install can take their things over. Returns the
+     * ids it replaced.
+     */
+    replaceDevices(newId) {
+      const d = S.device(newId);
+      if (!d?.grp || !d.app) return [];
+      const old = db.prepare('SELECT id FROM devices WHERE grp = ? AND person = ? AND app = ? AND id != ? AND replaced_by IS NULL AND added <= ?')
+        .all(d.grp, d.person, d.app, newId, d.added).map((x) => x.id)
+        // the same install (joined again after leaving) isn't replaced; it was given its old record back
+        .filter((id) => !d.install || S.device(id).install !== d.install);
+      for (const id of old) {
+        db.prepare('UPDATE devices SET removed = COALESCE(removed, ?), replaced_by = ? WHERE id = ?').run(now(), newId, id);
+      }
+      return old;
+    },
+    /**
+     * Where a phone's app can take things over from (ConnectRestore): the person's devices for the same app that are
+     * off the server (replaced, left or removed) and still own things there. Each is { prefix, name, removed,
+     * replaced, records }; [prefix] starts the ids of the records it sent ("dev_abcdefgh.").
+     */
+    restoreSources(deviceId) {
+      const d = S.device(deviceId);
+      if (!d?.app) return [];
+      const own = prefixOf(d.id);
+      const count = db.prepare('SELECT COUNT(*) AS n FROM records WHERE owner = ? AND deleted = 0 AND substr(id, 1, ?) = ?');
+      return db.prepare('SELECT * FROM devices WHERE person = ? AND app = ? AND removed IS NOT NULL ORDER BY removed DESC').all(d.person, d.app)
+        .map((x) => ({ prefix: prefixOf(x.id), name: x.name, removed: x.removed, replaced: !!x.replaced_by, samePhone: !!d.grp && x.grp === d.grp }))
+        .filter((x) => x.prefix !== own)
+        .map((x) => ({ ...x, records: count.get(d.person, x.prefix.length, x.prefix).n }))
+        .filter((x) => x.records > 0);
+    },
+    /**
+     * Moves a record to a new id (ConnectRestore: a new install takes over what an old one sent, under its own name).
+     * Its history, calendar link and the things inside it (a calendar's events, a list's places, a folder's notes, the
+     * meals that use a recipe) come with it. If [to] is already there, [from] goes and what was inside it moves to [to]
+     * (the same thing, made again on the new install: the default "Local calendar"). Returns { rev, merged }.
+     */
+    moveRecord(coll, from, to, by) {
+      const r = S.getRecord(coll, from);
+      if (!r || r.deleted) return null;
+      const there = S.getRecord(coll, to);
+      let rev;
+      let merged = false;
+      if (there && !there.deleted) {
+        merged = true;
+        rev = there.rev;
+        // nothing is lost: the copy that goes is kept in [to]'s versions (30 days)
+        db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(coll, to, r.rev, now(), r.by, seal(key, open(key, r.data, `${coll}/${from}`), `${coll}/${to}`));
+        moveVersions(coll, from, to);
+      } else {
+        db.prepare('DELETE FROM versions WHERE coll = ? AND id = ?').run(coll, to);
+        rev = S.putRecord({ coll, id: to, owner: r.owner, share: r.share, deleted: false, data: S.readData(r), by });
+        // what it was before stays its history (notes' old versions, a replaced copy)
+        moveVersions(coll, from, to);
+        db.prepare('UPDATE feeds SET id = ? WHERE coll = ? AND id = ?').run(to, coll, from);
+      }
+      // what's inside it: now inside [to]
+      for (const [cc, field] of REFERS[coll] ?? []) {
+        const kids = cc === 'mealplan'
+          ? db.prepare("SELECT * FROM records WHERE coll = 'mealplan' AND deleted = 0").all()
+          : db.prepare('SELECT r.* FROM parents p JOIN records r ON r.coll = p.coll AND r.id = p.id WHERE p.coll = ? AND p.parent = ? AND r.deleted = 0').all(cc, from);
+        for (const k of kids) {
+          if (k.coll === coll && k.id === from) continue;
+          const kd = S.readData(k);
+          if (kd?.[field] !== from) continue;
+          S.putRecord({ coll: cc, id: k.id, owner: k.owner, share: k.share, deleted: false, data: { ...kd, [field]: to }, by: k.by });
+        }
+      }
+      S.putRecord({ coll, id: from, owner: r.owner, share: r.share, deleted: true, data: null, by });
+      // (deleting it saved its last copy as a version of [from]: that copy lives on as [to])
+      db.prepare('DELETE FROM versions WHERE coll = ? AND id = ?').run(coll, from);
+      db.prepare('DELETE FROM hidden WHERE coll = ? AND id = ?').run(coll, from);
+      return { rev, merged };
     },
 
     // ---- join codes (only their hashes are kept) ----

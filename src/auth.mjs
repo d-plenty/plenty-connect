@@ -56,6 +56,8 @@ export function makePhoneAuth(S, { now = () => Date.now() } = {}) {
     const t = Number(f.t);
     if (Math.abs(now() - t) > SKEW_MS) throw new HttpError(401, 'clock', "This phone's clock is more than 10 minutes out. Check its date and time.");
     const d = S.device(f.d);
+    // a newer install of this app on the same phone took over (reinstalled, or the new app ID)
+    if (d?.replaced_by) throw new HttpError(401, 'replaced', 'A newer copy of this app on this phone took over from this one. Use the newer one, or join this one again.');
     if (!d || d.removed) throw new HttpError(401, 'removed', 'This phone was removed from the server. Join it again to keep syncing.');
     let ok = false;
     try {
