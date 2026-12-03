@@ -673,6 +673,14 @@ class AdminActivity : ConnectBaseActivity() {
                     get = { c.str("refresh") ?: "daily" },
                     set = { v -> change("PATCH", "$LINKS_PATH/$id", Api.obj("refresh" to v), reload = reload) },
                 ),
+                // who sees it: everyone by default, or just some people (always view only: its events come from the website)
+                SettingsRow.Action(s(R.string.cn_link_who), s(R.string.cn_link_who_info), value = { c.str("share") ?: "" }) { a ->
+                    val raw = c.str("shareRaw") ?: "household:view"
+                    family.plenty.share.ShareSheet.show(a, s(R.string.cn_link_who), raw, family.plenty.share.ShareSheet.Place.FAMILY, allowDevice = false) { share, place ->
+                        val want = if (place == family.plenty.share.ShareSheet.Place.FAMILY) share else "private"
+                        change("PATCH", "$LINKS_PATH/$id", Api.obj("share" to want), reload = reload)
+                    }
+                },
                 SettingsRow.Action(s(R.string.cn_rename), value = { name }) { a ->
                     PlentyDialogs.ask(a, s(R.string.cn_rename), s(R.string.cn_link_name_hint), initial = name) { n ->
                         change("PATCH", "$LINKS_PATH/$id", Api.obj("name" to n), reload = reload)

@@ -937,7 +937,51 @@ function mapUpload() {
   h('p', { class: 'muted' }, 'A region file (.mwm) from Plenty Maps or CoMaps. Phones in the household can then get it from here.'));
 }
 
-/** The calendar links the server checks: check now, how often, rename, remove. */
+/**
+ * Who sees a calendar link: everyone in the household (the default), or just the people picked. Always view only,
+ * as its events come from the website.
+ */
+function linkShareDialog(c) {
+  const people = state.overview?.people ?? [];
+  const parts = shareParts(c.shareRaw ?? 'household:view');
+  const everyone = parts.kind === 'household';
+  const dlg = h('dialog', { 'aria-labelledby': 'ls-title' });
+  const all = h('input', { type: 'radio', name: 'ls-who', id: 'ls-all', checked: everyone ? true : null });
+  const some = h('input', { type: 'radio', name: 'ls-who', id: 'ls-some', checked: everyone ? null : true });
+  const ticks = people.map((p) => h('label', { class: 'check' },
+    h('input', { type: 'checkbox', 'data-person': p.id, checked: everyone || parts.rights[p.id] ? true : null }), ` ${p.name}`));
+  const list = h('div', { class: 'checks', hidden: everyone }, ticks);
+  all.addEventListener('change', () => { list.hidden = true; });
+  some.addEventListener('change', () => { list.hidden = false; });
+  const err = h('div');
+  dlg.append(h('div', { class: 'choose' },
+    h('h2', { id: 'ls-title' }, `Who sees ${c.label}`),
+    h('p', { class: 'muted' }, 'It shows on their phones as its own calendar, view only (its events come from the website).'),
+    h('label', { class: 'check', for: 'ls-all' }, all, ' Everyone in the household'),
+    h('label', { class: 'check', for: 'ls-some' }, some, ' Just these people'),
+    list, err,
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel'),
+      h('button', { class: 'btn btn-primary', onclick: async () => {
+        let share = 'household:view';
+        if (some.checked) {
+          const picked = [...list.querySelectorAll('input[data-person]')].filter((x) => x.checked).map((x) => `${x.dataset.person}=view`);
+          share = picked.length ? `people:${picked.join(',')}` : 'private';
+        }
+        try {
+          await api('PATCH', `/api/v1/web/links/${c.id}`, { share });
+          dlg.close();
+          await refresh();
+        } catch (e) {
+          err.replaceChildren(message('error', e.message));
+        }
+      } }, 'Save'))));
+  document.body.append(dlg);
+  dlg.addEventListener('close', () => dlg.remove());
+  dlg.showModal();
+}
+
+/** The calendar links the server checks: check now, how often, who sees it, rename, remove. */
 async function linksCard() {
   const [{ items }, { status }] = await Promise.all([api('GET', '/api/v1/web/list/calendars'), api('GET', '/api/v1/web/links')]);
   const links = items.filter((c) => c.kind === 'link');
@@ -947,9 +991,10 @@ async function linksCard() {
     const often = h('select', { 'aria-label': `How often to check ${c.label}` }, [['hourly', 'Every hour'], ['daily', 'Every day'], ['weekly', 'Every week']].map(([v, t]) => h('option', { value: v, selected: v === (c.refresh ?? 'daily') ? true : null }, t)));
     often.addEventListener('change', () => act(() => api('PATCH', `/api/v1/web/links/${c.id}`, { refresh: often.value })));
     return h('div', { class: 'item' },
-      h('div', { class: 'grow' }, h('span', { class: 'name' }, c.label), h('span', { class: 'muted' }, st.error ? `Problem: ${st.error}` : `${st.count ?? 0} events · checked ${ago(st.at)}`)),
+      h('div', { class: 'grow' }, h('span', { class: 'name' }, c.label), h('span', { class: 'muted' }, (st.error ? `Problem: ${st.error}` : `${st.count ?? 0} events · checked ${ago(st.at)}`) + ` · ${c.share}`)),
       h('div', { class: 'actions' }, often,
         h('button', { class: 'btn btn-small', onclick: () => act(() => api('POST', `/api/v1/web/links/${c.id}/refresh`)) }, 'Check now', h('span', { class: 'sr' }, ` ${c.label}`)),
+        h('button', { class: 'btn btn-small', title: c.share, onclick: () => linkShareDialog(c) }, 'Who sees it', h('span', { class: 'sr' }, ` (${c.label}: ${c.share})`)),
         h('button', { class: 'btn btn-small', onclick: async () => {
           const name = prompt('New name', c.label);
           if (name) await act(() => api('PATCH', `/api/v1/web/links/${c.id}`, { name }));
