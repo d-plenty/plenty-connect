@@ -16,6 +16,14 @@
     <string name="cn_status_checking">Checking the server…</string>
     <string name="cn_status_ok">Connected · Plenty Connect %1$s · %2$d people, %3$d phones</string>
     <string name="cn_status_ok_short">Connected · Plenty Connect %1$s</string>
+    <plurals name="cn_devices_count">
+        <item quantity="one">%d device</item>
+        <item quantity="other">%d devices</item>
+    </plurals>
+    <plurals name="cn_status_people">
+        <item quantity="one">%d person</item>
+        <item quantity="other">%d people</item>
+    </plurals>
     <string name="cn_status_problem">Can\'t reach the server: %1$s</string>
     <string name="cn_status_encrypted">Encrypted link</string>
 

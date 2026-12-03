@@ -194,7 +194,7 @@ class AdminActivity : ConnectBaseActivity() {
                     SettingsRow.Page(
                         (p.str("name") ?: "?") + if (id == me) " (you)" else "",
                         org.fossify.commons.R.drawable.plenty_ic_person, PERSON + id,
-                        summary = { listOfNotNull(if (p.bool("admin")) s(R.string.cn_admin_yes) else null, "$count").joinToString(" · ") },
+                        summary = { listOfNotNull(if (p.bool("admin")) s(R.string.cn_admin_yes) else null, resources.getQuantityString(R.plurals.cn_devices_count, count, count)).joinToString(" · ") },
                     )
                 }),
                 SettingsSection(null, listOf(

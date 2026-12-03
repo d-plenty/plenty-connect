@@ -124,7 +124,7 @@ class MainActivity : ConnectBaseActivity() {
                 hello == null -> getString(R.string.cn_status_checking)
                 else -> {
                     val people = (hello?.get("people") as? JsonArray)?.size ?: 0
-                    getString(R.string.cn_status_ok_short, hello.str("version") ?: "?") + if (people > 0) " · $people" else ""
+                    getString(R.string.cn_status_ok_short, hello.str("version") ?: "?") + if (people > 0) " · " + resources.getQuantityString(R.plurals.cn_status_people, people, people) else ""
                 }
             }
             c.addView(small(status + if (client.isEncrypted) "  ·  " + getString(R.string.cn_status_encrypted) else ""))
