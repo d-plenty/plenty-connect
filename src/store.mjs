@@ -261,6 +261,12 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
   if (!hasColumn('people', 'leave_at')) db.exec('ALTER TABLE people ADD COLUMN leave_at INTEGER');
   // 0.9.1: someone who left, or was removed by an admin, with their data kept (or waiting to be deleted)
   if (!hasColumn('people', 'gone')) db.exec('ALTER TABLE people ADD COLUMN gone INTEGER');
+  // 0.9.4: when a file stopped being used by anything (null while something uses it), so it waits 30 days, as long as
+  // the phones' recycle bins: a card or recording put back from a bin still has its picture or sound
+  if (!hasColumn('files', 'unused')) {
+    db.exec('ALTER TABLE files ADD COLUMN unused INTEGER');
+    db.prepare('UPDATE files SET unused = ? WHERE hash NOT IN (SELECT hash FROM file_refs)').run(now());
+  }
 
   const meta = {
     get(k, d = null) {
@@ -309,6 +315,7 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
         // a record that can't be opened points at nothing
       }
     }
+    db.prepare('UPDATE files SET unused = ? WHERE hash NOT IN (SELECT hash FROM file_refs)').run(now());
     meta.set('file-refs', true);
   }
   // 0.9.3: what each record is in, for every record already on the server
@@ -550,6 +557,7 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const rev = nextRev();
       const blob = deleted ? null : seal(key, Buffer.from(JSON.stringify(data)), `${coll}/${id}`);
       // which files this record points at (who may download a file, and which files can go: see canReadFile, dropUnusedFiles)
+      const before = db.prepare('SELECT hash FROM file_refs WHERE coll = ? AND id = ?').all(coll, id).map((x) => x.hash);
       db.prepare('DELETE FROM file_refs WHERE coll = ? AND id = ?').run(coll, id);
       // what it's in (a calendar, a list...), so re-sharing a parent finds its children without opening every record
       if (PARENT_FIELD[coll]) {
@@ -559,8 +567,15 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       }
       if (!deleted) {
         const add = db.prepare('INSERT OR IGNORE INTO file_refs (hash, coll, id) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM files WHERE hash = ?)');
-        for (const h of fileHashesIn(data)) add.run(h, coll, id, h);
+        const used = db.prepare('UPDATE files SET unused = NULL WHERE hash = ?');
+        for (const h of fileHashesIn(data)) {
+          add.run(h, coll, id, h);
+          used.run(h);
+        }
       }
+      // files this record used and nothing uses now start their 30 days
+      const left = db.prepare('UPDATE files SET unused = ? WHERE hash = ? AND unused IS NULL AND NOT EXISTS (SELECT 1 FROM file_refs WHERE hash = ?)');
+      for (const h of before) left.run(now(), h, h);
       db.prepare(`INSERT INTO records (coll, id, owner, share, rev, deleted, updated, by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(coll, id) DO UPDATE SET owner = excluded.owner, share = excluded.share, rev = excluded.rev, deleted = excluded.deleted, updated = excluded.updated, by = excluded.by, data = excluded.data`)
         .run(coll, id, owner, share, rev, deleted ? 1 : 0, now(), by ?? null, blob);
@@ -686,7 +701,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const path = join(dataDir, 'files', hash);
       if (!existsSync(path)) {
         atomicWriteSync(path, seal(key, bytes, `file/${hash}`), tmpDir);
-        db.prepare('INSERT OR IGNORE INTO files (hash, size, type, owner, added) VALUES (?, ?, ?, ?, ?)').run(hash, bytes.length, type ?? null, owner, now());
+        db.prepare('INSERT OR IGNORE INTO files (hash, size, type, owner, added, unused) VALUES (?, ?, ?, ?, ?, ?)').run(hash, bytes.length, type ?? null, owner, now(), now());
+      } else {
+        // sent again: its record is on the way, so its wait starts again (if nothing uses it yet)
+        db.prepare('UPDATE files SET unused = ? WHERE hash = ? AND unused IS NOT NULL').run(now(), hash);
       }
       return hash;
     },
@@ -709,12 +727,13 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       return false;
     },
     /**
-     * Deletes files no record points at any more (a deleted recording, a removed person's pictures), once they're
-     * older than [olderThan] (so a phone has time to send a file and then the record that uses it). Copies in
-     * server backups stay until those backups go. Returns how many went.
+     * Deletes files no record has pointed at since before [olderThan] (a recording deleted for good, a card's old
+     * photo), and at once those of someone taken off the server for good. Copies in server backups stay until those
+     * backups go. Returns how many went.
      */
     dropUnusedFiles(olderThan) {
-      const unused = db.prepare('SELECT hash FROM files WHERE added < ? AND hash NOT IN (SELECT hash FROM file_refs)').all(olderThan);
+      const unused = db.prepare(`SELECT hash FROM files WHERE hash NOT IN (SELECT hash FROM file_refs)
+        AND (unused < ? OR (unused IS NULL AND added < ?) OR owner NOT IN (SELECT id FROM people))`).all(olderThan, olderThan);
       for (const { hash } of unused) {
         rmSync(join(dataDir, 'files', hash), { force: true });
         db.prepare('DELETE FROM files WHERE hash = ?').run(hash);

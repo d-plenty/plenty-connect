@@ -101,3 +101,11 @@ test("a full space never stops a phone's next backup: its own older backups make
   assert.equal((await put(5000)).status, 507);
   assert.equal((await p.call('GET', '/api/v1/backups')).json.backups.length, 3);
 });
+
+test("files of someone taken off for good go at the next tidy-up, without the 30 days' wait", async () => {
+  const hash = app.store.putFile(Buffer.from(`theirs ${randomBytes(8).toString('hex')}`), { type: 'image/jpeg', owner: 'per_long_gone' });
+  const kept = app.store.putFile(Buffer.from(`mine ${randomBytes(8).toString('hex')}`), { type: 'image/jpeg', owner: (await web('GET', '/api/v1/web/users')).json.users[0].id });
+  app.backups.prune();
+  assert.equal(app.store.getFile(hash), null);
+  assert.ok(app.store.getFile(kept), 'a member\'s new file waits for its record');
+});

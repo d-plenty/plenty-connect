@@ -63,7 +63,8 @@ export function makeBackups(S, { now = () => Date.now(), log = () => {} } = {}) 
     for (const d of readdirSync(dir)) if (d.endsWith('.tmp')) rmSync(join(dir, d), { recursive: true, force: true });
     S.pruneVersions(now() - 30 * DAY);
     // files nothing points at any more (deleted recordings, a removed person's pictures): gone after 2 days
-    const dropped = S.dropUnusedFiles?.(now() - 2 * DAY) ?? 0;
+    // a file nothing has used for 30 days (as long as the phones' recycle bins keep things)
+    const dropped = S.dropUnusedFiles?.(now() - 30 * DAY) ?? 0;
     if (dropped) S.note('files-dropped', { files: dropped });
   }
   /** Run from a timer: backs up once a day, any time after 3 am. */
