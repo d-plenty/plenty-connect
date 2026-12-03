@@ -46,6 +46,9 @@ Run Plenty Connect at home, on any NAS, mini PC or old laptop with Docker, and e
 - **Home Assistant**: Household to-do lists in step with Home Assistant, both ways, and Home Assistant's calendars in Plenty Calendar (two-way where Home Assistant can change them).
 - **Your data, your way**: Download contacts (.vcf), calls and lists (.csv), calendars (.ics) and notes (.md), everyone's or one person's.
 - **Nightly backups**: A copy of everything every night, kept as long as you choose, and put back from the web page or the app in a tap.
+- **Leaving and removing**: Leave keeping your data, or have it deleted after 30 days. People an admin takes off wait in a recycle bin for 30 days, their data kept or deleted.
+- **Updates in a tap**: Update the server from its web page or the app, with the small updater container beside it.
+- **Careful by default**: Downloads protected by a password, phone sign-in to the web page only at home unless you allow it, each person their own space, and calendar link addresses only shown to admins.
 
 ## Run it
 
@@ -79,6 +82,9 @@ with their name and passphrase, or by scanning its code with the Plenty Connect 
 Every option is in [docs/configuration.md](docs/configuration.md), with a hardened compose file; every route is in
 [docs/api.md](docs/api.md).
 
+Behind Cloudflare Tunnel, add `PLENTY_TRUST_PROXY: "cloudflare"` (behind your own reverse proxy, `"1"`), so the server
+sees each visitor's real address for its wrong-passphrase limits and for telling home from away.
+
 Keep `data/keys.json` safe: without it the data can't be read. To keep the key off the data disk, put it in a file and
 set `PLENTY_DATA_KEY_FILE`.
 
@@ -87,7 +93,9 @@ set `PLENTY_DATA_KEY_FILE`.
 To update with a button (on the web page's Settings, or in the Plenty Connect app), add the small updater container
 to the same stack. It's [Watchtower](https://github.com/nicholas-fedor/watchtower), and it only updates containers
 labelled for it. Plenty Connect asks it to pull the new image and restart; Plenty Connect itself never touches Docker.
-Use the same long random token in both places:
+Both read the same long random token from the stack's `.env` file (in Dockge, the **.env** box under the compose
+file), so it never sits in the compose file itself: make one with `echo "PLENTY_UPDATE_TOKEN=$(openssl rand -hex 24)"`
+and paste the line it prints there.
 
 ```yaml
 services:
@@ -99,11 +107,19 @@ services:
       - "8787:8787"
     environment:
       TZ: Australia/Brisbane
-      PLENTY_UPDATE_TOKEN: a-long-random-token
+      PLENTY_REQUIRE_ENCRYPTION: "1"
+      PLENTY_UPDATE_TOKEN: ${PLENTY_UPDATE_TOKEN}
     labels:
       com.centurylinklabs.watchtower.enable: "true"
     volumes:
       - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
 
   plenty-updater:
     image: nickfedor/watchtower:latest
@@ -113,7 +129,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
       WATCHTOWER_HTTP_API_ENDPOINTS: update
-      WATCHTOWER_HTTP_API_TOKEN: a-long-random-token
+      WATCHTOWER_HTTP_API_TOKEN: ${PLENTY_UPDATE_TOKEN}
       WATCHTOWER_LABEL_ENABLE: "true"
       WATCHTOWER_CLEANUP: "true"
     labels:
@@ -124,12 +140,13 @@ Without it, update the usual way: pull the newest image and restart (in Dockge: 
 
 **Adding it to a server you already have running** (in Dockge: open the stack, **Edit**):
 
-1. Make a token: run `openssl rand -hex 24` on any computer, or use any 32 or more random letters and numbers.
-2. Under `plenty-connect:` › `environment:`, add `PLENTY_UPDATE_TOKEN:` with your token, lined up with the other
+1. Make a token: run `echo "PLENTY_UPDATE_TOKEN=$(openssl rand -hex 24)"` and paste the line it prints into the
+   stack's `.env` (in Dockge, the **.env** box).
+2. Under `plenty-connect:` › `environment:`, add `PLENTY_UPDATE_TOKEN: ${PLENTY_UPDATE_TOKEN}`, lined up with the other
    environment lines.
 3. Under `plenty-connect:`, at the same indent as `environment:`, add the `labels:` lines shown above.
 4. Add the whole `plenty-updater:` block inside `services:`, 2 spaces in, lined up with `plenty-connect:`. It must go
-   above anything else at the top level (like `networks:`), and its `WATCHTOWER_HTTP_API_TOKEN` must be the same token.
+   above anything else at the top level (like `networks:`).
 5. Keep everything else you already had (your ports, data folder, `user:`, other settings) as it was.
 6. **Save**, then **Update** (or `docker compose up -d` from the stack's folder). The web page's Settings › Update
    card should then say it's up to date. From then on, update from that card or the Connect app.
