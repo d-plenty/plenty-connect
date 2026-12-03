@@ -58,15 +58,16 @@
             android:exported="false"
             android:parentActivityName=".MainActivity" />
 
-        <!-- Signing in to the server's web page: its code holds a plentyconnect://signin link -->
+        <!-- Signing in to the server's web page: its code holds a plentyconnect://signin link. Only this app's own
+             scanner opens it (not exported, not BROWSABLE): a link tapped in a message or on a web page can't, so
+             nobody can send an admin a sign-in link to say yes to. -->
         <activity
             android:name=".SignInActivity"
-            android:exported="true"
+            android:exported="false"
             android:excludeFromRecents="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="plentyconnect" android:host="signin" />
             </intent-filter>
         </activity>

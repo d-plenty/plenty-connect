@@ -27,10 +27,24 @@ class SignInActivity : ConnectBaseActivity() {
             code.isNullOrEmpty() || !Regex("^[A-Za-z0-9_-]{12}\\.[A-Za-z0-9_-]{24}$").matches(code) -> return say(getString(R.string.cn_failed, link.toString().take(40)))
             server != null && client.serverId != null && server != client.serverId -> return say(getString(R.string.cn_signin_other_server, client.serverName ?: ""))
         }
+        // what's asking (0.9.3 servers): the browser, and whether it's at home, before saying yes
+        Api.call(this, "POST", "/api/v1/qr/peek", Api.obj("code" to code)) { out, problem ->
+            if (out == null && problem != null && !problem.contains("Nothing here", ignoreCase = true)) return@call say(getString(R.string.cn_failed, problem))
+            confirm(client.personName ?: "", code!!, out)
+        }
+    }
+
+    private fun confirm(name: String, code: String, asking: kotlinx.serialization.json.JsonObject?) {
+        val who = asking.str("browser")
+        val where = when {
+            asking == null -> null
+            asking.bool("home") -> getString(R.string.cn_signin_from_home, who ?: "")
+            else -> getString(R.string.cn_signin_from_away, who ?: "", asking.str("address") ?: "?")
+        }
         PlentyDialogs.show(
             this,
             title = getString(R.string.cn_signin_title),
-            message = getString(R.string.cn_signin_body, client.personName ?: ""),
+            message = listOfNotNull(where, getString(R.string.cn_signin_body, name)).joinToString("\n\n"),
             yes = getString(R.string.cn_signin_yes),
             onYes = {
                 Api.call(this, "POST", "/api/v1/qr/approve", Api.obj("code" to code)) { out, problem ->

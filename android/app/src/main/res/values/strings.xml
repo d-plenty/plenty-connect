@@ -39,6 +39,8 @@
     <string name="cn_web_not_admin">Only admins can use the web page. An admin can make you one.</string>
     <string name="cn_signin_title">Sign in on the web page?</string>
     <string name="cn_signin_body">The web page that showed this code will be signed in as you, %1$s, and can change everything on the server. Only say yes if you\'re looking at that page right now, on a computer you trust.</string>
+    <string name="cn_signin_from_home">Asking: %1$s, at home.</string>
+    <string name="cn_signin_from_away">Asking: %1$s, from outside your home (%2$s). If you didn\'t open that page yourself just now, say No.</string>
     <string name="cn_signin_yes">Yes, sign in</string>
     <string name="cn_signin_no">No</string>
     <string name="cn_signin_done">Signed in. Look at the web page.</string>
