@@ -106,6 +106,10 @@ test('a calendar shared with some people, each with their own rights', async () 
   assert.notEqual(dadChange.ok, true, 'his change is turned down (he gets the current one back)');
   assert.notEqual((await sync(da, [{ c: 'events', id: 'ev_shift', deleted: true }])).json.results[0].ok, true);
   assert.equal((await seen(d, 'events')).ev_shift.data.title, 'Night shift (swapped)');
+  // Sarah can edit, so she can delete what's in it too (not the calendar itself)
+  const tmp = await sync(d, [{ c: 'events', id: 'ev_tmp', data: { calendar: 'cal_work', title: 'Maybe', start: 1764940000000 } }]);
+  const gone = await sync(s, [{ c: 'events', id: 'ev_tmp', base: tmp.json.results[0].rev, deleted: true }]);
+  assert.equal(gone.json.results[0].ok, true, JSON.stringify(gone.json));
   // nobody but Declan changes who it's shared with, or deletes the calendar
   assert.equal((await sync(s, [{ c: 'calendars', id: 'cal_work', share: 'household', data: { name: 'Work' } }])).json.results[0].error, 'not-owner');
   assert.equal((await sync(s, [{ c: 'calendars', id: 'cal_work', deleted: true }])).json.results[0].error, 'not-owner');
