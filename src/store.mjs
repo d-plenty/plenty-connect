@@ -662,6 +662,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       }
       return id;
     },
+    deletePhoneBackup(id) {
+      db.prepare('DELETE FROM phone_backups WHERE id = ?').run(id);
+      rmSync(join(dataDir, 'phone-backups', id), { force: true });
+    },
     phoneBackups(device) {
       return db.prepare(`SELECT id, device, app, made, size, name FROM phone_backups ${device ? 'WHERE device = ?' : ''} ORDER BY made DESC`).all(...(device ? [device] : []));
     },

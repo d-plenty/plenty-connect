@@ -403,6 +403,15 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     if (!Number.isInteger(since) || since < 0) throw new HttpError(400, 'since', 'since must be a whole number.');
     const limit = Math.min(Math.max(Number(query.get('limit') ?? 500) || 500, 1), 2000);
     const out = S.changes(dev.person, colls, since, limit);
+    // a calendar link's address can carry a private token: only admins (who add and change them) get it
+    if (!S.isAdmin(dev.person)) {
+      for (const ch of out.changes) {
+        if (ch.c === 'calendars' && ch.data?.kind === 'link' && 'url' in ch.data) {
+          const { url, ...rest } = ch.data;
+          ch.data = rest;
+        }
+      }
+    }
     S.touchDevice(dev.id, { synced: now() });
     return out;
   });
@@ -484,6 +493,27 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     if (used + more > storageLimit) {
       const gb = (n) => `${Math.round((n / 1024 ** 3) * 10) / 10} GB`;
       throw new HttpError(507, 'full', `Your space on the server is full (${gb(used)} of ${gb(storageLimit)}). Delete some recordings or pictures, or ask an admin to give everyone more room.`);
+    }
+  };
+  /**
+   * Room for a phone's new backup. The oldest one it pushes out (10 are kept for each app) doesn't count, and if the
+   * person's space is still short, this app's older backups on this phone make way, oldest first (the newest is always
+   * kept), so a full space never stops the next backup.
+   */
+  const KEEP_BACKUPS = 10;
+  const roomForBackup = (dev, app, size) => {
+    if (!storageLimit) return;
+    const mine = S.phoneBackups(dev.id).filter((b) => b.app === app);
+    const pushedOut = mine.slice(KEEP_BACKUPS - 1).reduce((n, b) => n + b.size, 0);
+    let short = S.usedBy(dev.person) - pushedOut + size - storageLimit;
+    if (short <= 0) return;
+    const older = mine.slice(1, KEEP_BACKUPS - 1).reverse();
+    // not enough even with them gone: say the space is full, and delete nothing
+    if (older.reduce((n, b) => n + b.size, 0) < short) return roomFor(dev.person, size - pushedOut);
+    for (const b of older) {
+      if (short <= 0) break;
+      S.deletePhoneBackup(b.id);
+      short -= b.size;
     }
   };
   on('PUT', '/api/v1/files', 'phone-raw', ({ dev, raw, req }) => {
@@ -831,8 +861,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const app = String(query.get('app') ?? '');
     if (!/^[a-z]{2,20}$/.test(app)) throw new HttpError(400, 'app', 'Say which app the backup is from.');
     if (!raw.length) throw new HttpError(400, 'empty', 'That backup is empty.');
-    roomFor(dev.person, raw.length);
-    const id = S.putPhoneBackup(dev.id, app, raw, String(query.get('name') ?? '').slice(0, 120) || null, 10);
+    roomForBackup(dev, app, raw.length);
+    const id = S.putPhoneBackup(dev.id, app, raw, String(query.get('name') ?? '').slice(0, 120) || null, KEEP_BACKUPS);
     return { id };
   });
   on('GET', '/api/v1/backups', 'phone', ({ dev }) => ({ backups: S.phoneBackups(dev.id) }));
