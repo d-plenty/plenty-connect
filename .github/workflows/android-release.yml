@@ -89,4 +89,6 @@ jobs:
             notes=""
           fi
           # --latest=false: the newest server release stays the repo's "latest" (Docker users read that)
+          # a note for this release only (.github/release-note.md), when there is one
+          if [ -f .github/release-note.md ]; then notes="$notes"$'\n\n'"$(cat .github/release-note.md)"; fi
           gh release create "$TAG" out/*.apk --target "$GITHUB_SHA" --title "$title" --notes "$notes" --generate-notes --latest=false
