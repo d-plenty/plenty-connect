@@ -30,6 +30,20 @@ const cleanName = (n, what = 'name') => {
 
 export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false, updater = null } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
+  /**
+   * Who is asking. Proxy headers are only believed with PLENTY_TRUST_PROXY, and only when the connection itself
+   * comes from home (the tunnel or proxy runs in the house or next to the server in Docker): someone reaching the
+   * port directly can't make up their own address. PLENTY_TRUST_PROXY=cloudflare uses CF-Connecting-IP; otherwise
+   * the last X-Forwarded-For address (the one the proxy added; anything before it the visitor could have written).
+   * As restock-server does.
+   */
+  const clientIp = (req) => {
+    const direct = String(req.socket?.remoteAddress ?? '').replace(/^::ffff:/, '');
+    if (!trustProxy || !isHomeAddress(direct)) return direct;
+    if (trustProxy === 'cloudflare' && req.headers['cf-connecting-ip']) return String(req.headers['cf-connecting-ip']).trim();
+    const xff = String(req.headers['x-forwarded-for'] ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+    return xff.length ? xff[xff.length - 1] : direct;
+  };
   const fails = new Map(); // ip -> { n, until }
 
   const cookieOf = (req) => {
@@ -57,7 +71,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   const slowDown = (ip) => {
     const f = fails.get(ip);
     if (f && f.until > now()) throw new HttpError(429, 'slow', 'Too many wrong tries. Wait a minute and try again.');
-    if (everyone.until > now()) throw new HttpError(429, 'slow', 'Too many wrong tries lately. Wait a few minutes and try again.');
+    // the household-wide slow-down is for guesses from outside: it never locks out someone at home
+    if (everyone.until > now() && !isHomeAddress(ip)) throw new HttpError(429, 'slow', 'Too many wrong tries lately. Wait a few minutes and try again.');
   };
   const failed = (ip) => {
     const f = fails.get(ip) ?? { n: 0, until: 0 };
@@ -66,6 +81,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     fails.set(ip, f);
     if (fails.size > 10_000) for (const [k, v] of fails) if (v.until < now()) fails.delete(k);
     if (now() - everyone.since > 600_000) Object.assign(everyone, { n: 0, since: now() });
+    if (isHomeAddress(ip)) return;
     everyone.n += 1;
     if (everyone.n > 30) everyone.until = now() + 300_000;
   };
@@ -437,8 +453,9 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     const hash = S.putFile(raw, { type: String(req.headers['x-plenty-type'] ?? req.headers['content-type'] ?? 'application/octet-stream').slice(0, 100), owner: dev.person });
     return { hash, size: raw.length };
   });
-  on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})', 'phone', ({ m }) => {
-    const f = S.getFile(m[1]);
+  on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})', 'phone', ({ m, dev }) => {
+    // only whoever sent it, or someone who can see something that uses it (the same answer either way: no hint it exists)
+    const f = S.canReadFile(dev.person, m[1]) ? S.getFile(m[1]) : null;
     if (!f) throw new HttpError(404, 'not-found', "That file isn't on the server.");
     return { $file: f.bytes, type: f.type || 'application/octet-stream' };
   });
@@ -768,7 +785,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
   on('GET', '/api/v1/maps', 'phone', () => ({ regions: maps.list(), preferServer: maps.info().preferServer }));
   on('GET', '/api/v1/maps/([^/]+)', 'phone-out', ({ m, res }) => maps.send(res, decodeURIComponent(m[1])).then(() => ({ $handled: true })));
-  on('PUT', '/api/v1/maps/([^/]+)', 'phone-stream', ({ m, req, dev, query, sha }) => maps.receive(req, decodeURIComponent(m[1]), sha, { version: query.get('version'), by: dev.id }));
+  on('PUT', '/api/v1/maps/([^/]+)', 'phone-stream', ({ m, req, dev, query, sha }) => {
+    // every phone downloads these, so only an admin can replace one that's already here
+    const name = decodeURIComponent(m[1]);
+    if (!S.isAdmin(dev.person) && maps.list().some((r) => r.name === name)) throw new HttpError(409, 'map-exists', 'That map region is already on the server. An admin can replace it.');
+    return maps.receive(req, name, sha, { version: query.get('version'), by: dev.id });
+  });
   /** A phone adds, changes or deletes an event in a Home Assistant calendar (where Home Assistant allows it). */
   on('POST', '/api/v1/ha/calendar', 'phone', ({ body, dev }) => ha.editCalendarEvent({ op: String(body.op ?? ''), calendar: String(body.calendar ?? ''), id: body.id, event: body.event, person: dev.person }));
   on('POST', '/api/v1/links/refresh', 'phone', async ({ dev, body }) => {
@@ -1027,9 +1049,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       throw new HttpError(known ? 405 : 404, known ? 'method' : 'not-found', known ? 'Not allowed.' : 'Nothing here.');
     }
     const m = route.re.exec(url.pathname);
-    // Behind a reverse proxy (PLENTY_TRUST_PROXY=1) the visitor's address is the first in X-Forwarded-For.
-    const forwarded = trustProxy ? String(req.headers['x-forwarded-for'] ?? '').split(',')[0].trim() : '';
-    const ip = forwarded || req.socket?.remoteAddress || '';
+    const ip = clientIp(req);
     const streaming = route.kind.endsWith('-stream');
     const raw = streaming ? Buffer.alloc(0) : await readBody(route.kind === 'phone-raw' ? 50 * 1024 * 1024 : 8 * 1024 * 1024);
     let body = {};

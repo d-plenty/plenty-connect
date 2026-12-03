@@ -125,6 +125,19 @@ export function parentRef(coll, data) {
   }
   return null;
 }
+/** The files a record's data points at: every string anywhere in it that is a file hash (sha256, base64url). */
+export function fileHashesIn(data, out = new Set(), depth = 0) {
+  if (depth > 20 || data == null) return out;
+  if (typeof data === 'string') {
+    if (/^[A-Za-z0-9_-]{43}$/.test(data)) out.add(data);
+  } else if (Array.isArray(data)) {
+    for (const v of data) fileHashesIn(v, out, depth + 1);
+  } else if (typeof data === 'object') {
+    for (const v of Object.values(data)) fileHashesIn(v, out, depth + 1);
+  }
+  return out;
+}
+
 /** Collections whose old versions are kept (Notes: roll a note back to how it was). */
 export const HISTORY = new Set(['notes']);
 export const isCollection = (c) => Object.prototype.hasOwnProperty.call(COLLECTIONS, c);
@@ -212,6 +225,8 @@ CREATE TABLE IF NOT EXISTS hidden (coll TEXT NOT NULL, id TEXT NOT NULL, person 
 CREATE INDEX IF NOT EXISTS hidden_rev ON hidden (rev);
 CREATE TABLE IF NOT EXISTS feeds (token TEXT PRIMARY KEY, coll TEXT NOT NULL, id TEXT NOT NULL, owner TEXT NOT NULL, made INTEGER NOT NULL, used INTEGER);
 CREATE TABLE IF NOT EXISTS phone_backups (id TEXT PRIMARY KEY, device TEXT NOT NULL, app TEXT NOT NULL, made INTEGER NOT NULL, size INTEGER NOT NULL, name TEXT);
+CREATE TABLE IF NOT EXISTS file_refs (hash TEXT NOT NULL, coll TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (hash, coll, id));
+CREATE INDEX IF NOT EXISTS file_refs_record ON file_refs (coll, id);
 `;
 
 export function openStore(dataDir, { env = process.env, now = () => Date.now() } = {}) {
@@ -269,6 +284,19 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     db.exec("UPDATE records SET owner = 'household' WHERE coll = 'calendars' AND id LIKE 'cal\\_%' ESCAPE '\\' AND by = 'web'");
     db.exec("UPDATE records SET owner = 'household' WHERE coll = 'events' AND by = 'link'");
     meta.set('household-links', true);
+  }
+  // 0.9.3: which files each record points at, for every record already on the server
+  if (!meta.get('file-refs', false)) {
+    const add = db.prepare('INSERT OR IGNORE INTO file_refs (hash, coll, id) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM files WHERE hash = ?)');
+    for (const r of db.prepare('SELECT coll, id, data FROM records WHERE deleted = 0 AND data IS NOT NULL').all()) {
+      try {
+        const d = JSON.parse(open(key, r.data, `${r.coll}/${r.id}`).toString('utf8'));
+        for (const h of fileHashesIn(d)) add.run(h, r.coll, r.id, h);
+      } catch {
+        // a record that can't be opened points at nothing
+      }
+    }
+    meta.set('file-refs', true);
   }
   const isAdmin = (person) => !!db.prepare('SELECT admin FROM people WHERE id = ?').get(person)?.admin;
   /** Does this person own it? Its owner does; for the household's things, every admin does. */
@@ -489,8 +517,16 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       if ((HISTORY.has(coll) || keep) && prev?.data && !prev.deleted) {
         db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)').run(coll, id, prev.rev, now(), prev.by, prev.data);
       }
+      // Someone else making a deleted record again: it's a new thing, so the old owner's history isn't theirs to see.
+      if (prev?.deleted && !deleted && prev.owner !== owner) db.prepare('DELETE FROM versions WHERE coll = ? AND id = ?').run(coll, id);
       const rev = nextRev();
       const blob = deleted ? null : seal(key, Buffer.from(JSON.stringify(data)), `${coll}/${id}`);
+      // which files this record points at (who may download a file, and which files can go: see canReadFile, dropUnusedFiles)
+      db.prepare('DELETE FROM file_refs WHERE coll = ? AND id = ?').run(coll, id);
+      if (!deleted) {
+        const add = db.prepare('INSERT OR IGNORE INTO file_refs (hash, coll, id) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM files WHERE hash = ?)');
+        for (const h of fileHashesIn(data)) add.run(h, coll, id, h);
+      }
       db.prepare(`INSERT INTO records (coll, id, owner, share, rev, deleted, updated, by, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(coll, id) DO UPDATE SET owner = excluded.owner, share = excluded.share, rev = excluded.rev, deleted = excluded.deleted, updated = excluded.updated, by = excluded.by, data = excluded.data`)
         .run(coll, id, owner, share, rev, deleted ? 1 : 0, now(), by ?? null, blob);
@@ -619,6 +655,32 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const row = db.prepare('SELECT * FROM files WHERE hash = ?').get(hash);
       if (!row) return null;
       return { ...row, bytes: open(key, readFileSync(join(dataDir, 'files', hash)), `file/${hash}`) };
+    },
+    /**
+     * May this person download this file? Whoever sent it, and anyone who can see a record that points at it.
+     * (Before 0.9.3 any phone on the server could download any file whose hash it knew.)
+     */
+    canReadFile(person, hash) {
+      const f = db.prepare('SELECT owner FROM files WHERE hash = ?').get(hash);
+      if (!f) return false;
+      if (f.owner === person) return true;
+      for (const r of db.prepare('SELECT r.owner, r.share FROM file_refs f JOIN records r ON r.coll = f.coll AND r.id = f.id WHERE f.hash = ? AND r.deleted = 0').all(hash)) {
+        if (canSee(person, r.owner, r.share)) return true;
+      }
+      return false;
+    },
+    /**
+     * Deletes files no record points at any more (a deleted recording, a removed person's pictures), once they're
+     * older than [olderThan] (so a phone has time to send a file and then the record that uses it). Copies in
+     * server backups stay until those backups go. Returns how many went.
+     */
+    dropUnusedFiles(olderThan) {
+      const unused = db.prepare('SELECT hash FROM files WHERE added < ? AND hash NOT IN (SELECT hash FROM file_refs)').all(olderThan);
+      for (const { hash } of unused) {
+        rmSync(join(dataDir, 'files', hash), { force: true });
+        db.prepare('DELETE FROM files WHERE hash = ?').run(hash);
+      }
+      return unused.length;
     },
     storage() {
       const f = db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM files').get().n;

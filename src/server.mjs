@@ -60,7 +60,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
       if (!r.ok) throw new HttpError(502, 'updater', `The updater answered ${r.status}.`);
     },
   };
-  const handle = makeApi(S, { now, log, ha, links, backups, maps, restoreLater, updater, trustProxy: /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '')) });
+  const handle = makeApi(S, { now, log, ha, links, backups, maps, restoreLater, updater, trustProxy: /^cloudflare$/i.test(String(env.PLENTY_TRUST_PROXY ?? '').trim()) ? 'cloudflare' : /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '').trim()) });
   // PLENTY_REQUIRE_ENCRYPTION=1: phones must use the encrypted link for everything (every app since 0.2.0 does).
   const requireEncryption = /^(1|true|yes)$/i.test(String(env.PLENTY_REQUIRE_ENCRYPTION ?? ''));
   if (!S.house()) log(`plenty-connect: not set up yet. Open the web page and use this setup code: ${S.setupCode()}`);

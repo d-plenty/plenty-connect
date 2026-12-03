@@ -4,7 +4,7 @@
 //   DATA_DIR/backups/<date>/files/      (hard links to the sealed files, so no extra space is used)
 // keys.json is NOT copied into backups: keep it somewhere safe yourself. Without it a backup can't be read.
 // Restore from the web page or the app (the server restarts to do it), or by hand: node scripts/restore.mjs <date>
-// Also prunes old note versions (kept 30 days).
+// Also prunes old note versions (kept 30 days) and files no record uses any more (after 2 days).
 
 import { mkdirSync, readdirSync, rmSync, existsSync, linkSync, copyFileSync, statSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -62,6 +62,9 @@ export function makeBackups(S, { now = () => Date.now(), log = () => {} } = {}) 
     }
     for (const d of readdirSync(dir)) if (d.endsWith('.tmp')) rmSync(join(dir, d), { recursive: true, force: true });
     S.pruneVersions(now() - 30 * DAY);
+    // files nothing points at any more (deleted recordings, a removed person's pictures): gone after 2 days
+    const dropped = S.dropUnusedFiles?.(now() - 2 * DAY) ?? 0;
+    if (dropped) S.note('files-dropped', { files: dropped });
   }
   /** Run from a timer: backs up once a day, any time after 3 am. */
   function tick() {
