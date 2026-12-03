@@ -122,6 +122,21 @@ services:
 
 Without it, update the usual way: pull the newest image and restart (in Dockge: **Update**).
 
+**Adding it to a server you already have running** (in Dockge: open the stack, **Edit**):
+
+1. Make a token: run `openssl rand -hex 24` on any computer, or use any 32 or more random letters and numbers.
+2. Under `plenty-connect:` › `environment:`, add `PLENTY_UPDATE_TOKEN:` with your token, lined up with the other
+   environment lines.
+3. Under `plenty-connect:`, at the same indent as `environment:`, add the `labels:` lines shown above.
+4. Add the whole `plenty-updater:` block inside `services:`, 2 spaces in, lined up with `plenty-connect:`. It must go
+   above anything else at the top level (like `networks:`), and its `WATCHTOWER_HTTP_API_TOKEN` must be the same token.
+5. Keep everything else you already had (your ports, data folder, `user:`, other settings) as it was.
+6. **Save**, then **Update** (or `docker compose up -d` from the stack's folder). The web page's Settings › Update
+   card should then say it's up to date. From then on, update from that card or the Connect app.
+
+Indentation matters in compose files: each level is 2 more spaces, and tabs aren't allowed. If Dockge won't save, the
+error usually points to a line that's indented one step too far or not far enough.
+
 ### Calendar links
 
 Anyone can subscribe to one of your calendars (view only) with a link from Plenty Calendar: the calendar's Share
