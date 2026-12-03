@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload, ics } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -397,7 +397,13 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
           return { c, id, error: e.code };
         }
       }
-      if (ch.deleted && live && !manage) return { c, id, error: 'not-owner' };
+      // deleting: the owner, or anyone who can edit what it's in (an event in a calendar, a note in a folder);
+      // the calendar, list or folder itself, or a note shared on its own, only its owner
+      if (ch.deleted && live && !manage) {
+        const lp = parentRef(c, S.readData(live));
+        const holder = lp && !(lp[0] === c && lp[1] === id) ? S.getRecord(lp[0], lp[1]) : null;
+        if (!holder || holder.deleted || !S.canEdit(dev.person, holder.owner, holder.share)) return { c, id, error: 'not-owner' };
+      }
       if (!ch.deleted && (ch.data == null || typeof ch.data !== 'object')) return { c, id, error: 'no-data' };
       // ID cards (a licence, a Medicare card) are only ever their owner's, whatever the phone asks for
       if (c === 'wallet' && ch.data?.kind === 'id') share = 'private';

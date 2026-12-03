@@ -133,6 +133,19 @@
     <string name="cn_map_remove_sure">Delete %1$s from the server?</string>
 
     <string name="cn_addresses">Server address</string>
+    <string name="cn_server_label">Server</string>
+    <string name="cn_update">Update server</string>
+    <string name="cn_update_info">Gets the newest Plenty Connect and restarts the server (a minute or so). Phones carry on as soon as it\'s back.</string>
+    <string name="cn_update_to">%1$s is out</string>
+    <string name="cn_update_latest">Up to date (%1$s)</string>
+    <string name="cn_updating">Updating…</string>
+    <string name="cn_update_now">Update</string>
+    <string name="cn_update_sure">Update Plenty Connect from %1$s to %2$s? The server restarts, which takes a minute or so.</string>
+    <string name="cn_update_sure_same">You\'re on %1$s, the newest. Check for an update anyway and restart the server?</string>
+    <string name="cn_update_done">The server is back, on %1$s.</string>
+    <string name="cn_update_same">The server is back, still on %1$s.</string>
+    <string name="cn_update_slow">The server hasn\'t come back after 5 minutes. Check it in Dockge.</string>
+    <string name="cn_update_no_updater">The updater isn\'t set up on the server yet. Add the plenty-updater part to the server\'s compose file (see the README), then this button updates it.</string>
     <string name="cn_addresses_desc">Phones try the home address first, then away from home.</string>
     <string name="cn_home">At home</string>
     <string name="cn_away">Away from home</string>

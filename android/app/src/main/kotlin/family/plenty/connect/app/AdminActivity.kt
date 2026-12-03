@@ -162,6 +162,9 @@ class AdminActivity : ConnectBaseActivity() {
                 )
             ),
             SettingsSection(
+                s(R.string.cn_server_label), listOf(updateRow()),
+            ),
+            SettingsSection(
                 s(R.string.cn_addresses), listOf(
                     SettingsRow.Page(s(R.string.cn_addresses), org.fossify.commons.R.drawable.plenty_ic_sync, ADDRESSES),
                     SettingsRow.Action(s(R.string.cn_your_pass), s(R.string.cn_your_pass_info), icon = org.fossify.commons.R.drawable.plenty_ic_key) { a ->
@@ -408,6 +411,68 @@ class AdminActivity : ConnectBaseActivity() {
             rows.add(SettingsRow.Toggle(s(R.string.cn_ha_new_users), get = { a.bool("newUsers") }, set = { on -> save("newUsers" to on) }))
         }
         return SettingsSection(s(R.string.cn_ha_access), rows)
+    }
+
+    // ---- updating the server (through the updater container next to it)
+    private var updating = false
+
+    private fun updateRow(): SettingsRow {
+        val u = get(UPDATE_PATH)
+        val now = u.str("version") ?: ""
+        val latest = u.str("latest")
+        val available = u.bool("available")
+        return SettingsRow.Action(
+            s(R.string.cn_update), s(R.string.cn_update_info),
+            value = {
+                when {
+                    updating -> s(R.string.cn_updating)
+                    u == null -> s(R.string.cn_loading)
+                    available && latest != null -> s(R.string.cn_update_to, latest)
+                    else -> s(R.string.cn_update_latest, now)
+                }
+            },
+            icon = org.fossify.commons.R.drawable.plenty_ic_sync,
+        ) { a ->
+            when {
+                updating || u == null -> {}
+                u.bool("canUpdate") != true -> PlentyDialogs.show(a, s(R.string.cn_update), s(R.string.cn_update_no_updater), s(org.fossify.commons.R.string.ok), {})
+                else -> PlentyDialogs.show(a, s(R.string.cn_update),
+                    if (available && latest != null) s(R.string.cn_update_sure, now, latest) else s(R.string.cn_update_sure_same, now),
+                    s(R.string.cn_update_now), {
+                        change("POST", UPDATE_PATH, reload = emptyList()) {
+                            updating = true
+                            screen.draw()
+                            waitForServer(now, System.currentTimeMillis())
+                        }
+                    }, s(org.fossify.commons.R.string.cancel))
+            }
+        }
+    }
+
+    /** Asks the server for its version every few seconds until it's back (a new version, or the same one restarted). */
+    private fun waitForServer(was: String, since: Long) {
+        android.os.Handler(mainLooper).postDelayed({
+            if (isDestroyed) return@postDelayed
+            Api.call(this, "GET", "/api/v1/health") { out, _ ->
+                val v = out.str("version")
+                val gone = System.currentTimeMillis() - since
+                when {
+                    v != null && (v != was || gone > 60_000) -> {
+                        updating = false
+                        data.remove(UPDATE_PATH)
+                        data.remove(OVERVIEW)
+                        screen.draw()
+                        PlentyDialogs.show(this, s(R.string.cn_update), if (v != was) s(R.string.cn_update_done, v) else s(R.string.cn_update_same, v), s(org.fossify.commons.R.string.ok), {})
+                    }
+                    gone > 5 * 60_000 -> {
+                        updating = false
+                        screen.draw()
+                        PlentyDialogs.show(this, s(R.string.cn_update), s(R.string.cn_update_slow), s(org.fossify.commons.R.string.ok), {})
+                    }
+                    else -> waitForServer(was, since)
+                }
+            }
+        }, 4000)
     }
 
     // ---- the household's own things: calendars, notes, to-do lists, family contacts
@@ -730,6 +795,7 @@ class AdminActivity : ConnectBaseActivity() {
 
     companion object {
         const val OVERVIEW = "/api/v1/web/overview"
+        const val UPDATE_PATH = "/api/v1/web/update"
         const val HA_PATH = "/api/v1/web/ha"
         const val LINKS_PATH = "/api/v1/web/links"
         const val LINKS_LIST = "/api/v1/web/list/calendars"
