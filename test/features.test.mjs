@@ -390,24 +390,68 @@ test('maps: a region streams up (checksum checked) and back down', async () => {
   assert.equal(readdirSync(join(dir, 'tmp')).filter((f) => f.startsWith('map-')).length, 0, 'no half files left behind');
 });
 
-test('people: an admin can take someone off, with their phones and what they own', async () => {
+test('people: removing someone keeps their data (recycle bin); deleting it waits 30 days or an admin', async () => {
   const p = (await web('POST', '/api/v1/web/people', { name: 'Visitor' })).json.person;
   const inv = await web('POST', '/api/v1/web/invite', { person: p.id });
   const them = phone();
-  them.id = (await req('POST', '/api/v1/join', { body: { code: inv.json.code, device: { name: 'Their phone', pub: them.pub, app: 'notes', version: '0.1.0' } } })).json.deviceId;
+  them.id = (await req('POST', '/api/v1/join', { body: { code: inv.json.code, device: { name: 'Their phone', pub: them.pub, app: 'notes', version: '0.1.0', group: 'their-phone-android-id' } } })).json.deviceId;
   await them.call('POST', '/api/v1/sync', { changes: [{ c: 'notes', id: 'v1', share: 'household', data: { path: 'Mine.md', text: 'hello' } }] });
   let seen = (await me.call('GET', '/api/v1/sync?c=notes&since=0')).json.changes;
   assert.ok(seen.some((c) => c.id.endsWith('v1') && !c.deleted));
-  const people = (await web('GET', '/api/v1/web/overview')).json.people;
-  const self = people.find((x) => x.name === 'Declan');
+  const self = (await web('GET', '/api/v1/web/overview')).json.people.find((x) => x.name === 'Declan');
   assert.equal((await web('DELETE', `/api/v1/web/people/${self.id}`)).status, 409, "can't remove yourself");
-  const r = await web('DELETE', `/api/v1/web/people/${p.id}`);
+
+  // removed, data kept: off the server, in the recycle bin, what they shared still there
+  let r = await web('DELETE', `/api/v1/web/people/${p.id}?data=keep`);
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  assert.equal(r.json.phones, 1);
+  assert.equal(r.json.deleteAt, null);
   assert.equal((await them.call('GET', '/api/v1/hello')).status, 401, 'their phone is off the server');
+  let ov = (await web('GET', '/api/v1/web/overview')).json;
+  assert.ok(!ov.people.some((x) => x.id === p.id), 'not among the people any more');
+  assert.equal(ov.removed.find((x) => x.id === p.id).records, 1, 'in the recycle bin, with their things');
   seen = (await me.call('GET', '/api/v1/sync?c=notes&since=0')).json.changes;
-  assert.ok(seen.filter((c) => c.id.endsWith('v1')).every((c) => c.deleted), 'what they owned is gone from other phones');
-  assert.ok(!(await web('GET', '/api/v1/web/overview')).json.people.some((x) => x.id === p.id));
+  assert.ok(seen.some((c) => c.id.endsWith('v1') && !c.deleted), 'what they shared is kept');
+  assert.equal((await web('DELETE', `/api/v1/web/people/${self.id}?now=1`)).status, 409);
+
+  // brought back with a QR code: the same phone's app joins as its old self (no copies of anything)
+  const inv2 = await web('POST', '/api/v1/web/invite', { person: p.id });
+  const again = phone();
+  const back = await req('POST', '/api/v1/join', { body: { code: inv2.json.code, device: { name: 'Their phone', pub: again.pub, app: 'notes', version: '0.2.0', group: 'their-phone-android-id' } } });
+  assert.equal(back.json.deviceId, them.id, 'the same record');
+  again.id = back.json.deviceId;
+  assert.equal((await again.call('GET', '/api/v1/hello')).status, 200);
+  assert.equal((await them.call('GET', '/api/v1/hello')).status, 401, 'the old key stays shut out');
+  ov = (await web('GET', '/api/v1/web/overview')).json;
+  assert.ok(ov.people.some((x) => x.id === p.id) && !ov.removed.some((x) => x.id === p.id), 'back on the server');
+
+  // they leave and ask for their data to go: 30 days, then it's deleted (an admin can keep it, or delete it now)
+  const left = await again.call('POST', '/api/v1/leave', { everywhere: true, deleteData: true });
+  assert.equal(left.status, 200, JSON.stringify(left.json));
+  assert.equal(left.json.deleteAt, clock + 30 * 86_400_000);
+  assert.equal((await again.call('GET', '/api/v1/hello')).status, 401);
+  assert.equal((await web('POST', `/api/v1/web/people/${p.id}/keep`)).json.person.deleteAt, null, 'an admin can keep it');
+  assert.ok((await web('POST', `/api/v1/web/people/${p.id}/delete-later`)).json.person.deleteAt > clock);
+  await app.work();
+  assert.ok((await web('GET', '/api/v1/web/overview')).json.removed.some((x) => x.id === p.id), 'still there before the 30 days are up');
+  app.store.setLeaving(p.id, clock - 1); // (the 30 days, without moving the clock past everyone's sign-ins)
+  await app.work();
+  assert.ok(!(await web('GET', '/api/v1/web/overview')).json.removed.some((x) => x.id === p.id), 'gone after 30');
+  seen = (await me.call('GET', '/api/v1/sync?c=notes&since=0')).json.changes;
+  assert.ok(seen.filter((c) => c.id.endsWith('v1')).every((c) => c.deleted), 'and so is what they owned');
+});
+
+test('people: deleting for good from the recycle bin, and the last admin can\'t leave', async () => {
+  const p = (await web('POST', '/api/v1/web/people', { name: 'Guest' })).json.person;
+  assert.equal((await web('DELETE', `/api/v1/web/people/${p.id}?data=delete`)).json.deleteAt > clock, true);
+  const r = await web('DELETE', `/api/v1/web/people/${p.id}?now=1`);
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(!(await web('GET', '/api/v1/web/overview')).json.removed.some((x) => x.id === p.id));
+  const out = await me.call('POST', '/api/v1/leave', { everywhere: true, deleteData: true });
+  assert.equal(out.status, 409, 'the only admin');
+  assert.equal(out.json.error, 'last-admin');
+  // asked from a phone: its own entry is marked, so the app doesn't offer to remove the phone you're holding
+  const users = (await me.call('GET', '/api/v1/web/users')).json.users;
+  assert.equal(users.flatMap((u) => u.devices).filter((d) => d.here).length, 1);
 });
 
 test('calendar links: can be renamed, checked now and removed (with their events)', async () => {

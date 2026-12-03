@@ -115,6 +115,8 @@ class AdminActivity : ConnectBaseActivity() {
         id == PlentySettingsScreen.MAIN -> main()
         id == PEOPLE -> people()
         id.startsWith(PERSON) -> person(id.removePrefix(PERSON))
+        id == BIN -> bin()
+        id.startsWith(BIN_PERSON) -> binPerson(id.removePrefix(BIN_PERSON))
         id == PHONES -> phones()
         id.startsWith(PHONE) -> phone(id.removePrefix(PHONE))
         id.startsWith(HOUSE) -> house(id.removePrefix(HOUSE))
@@ -200,6 +202,8 @@ class AdminActivity : ConnectBaseActivity() {
                             change("POST", "/api/v1/web/people", Api.obj("name" to name))
                         }
                     },
+                    SettingsRow.Page(s(R.string.cn_bin), org.fossify.commons.R.drawable.plenty_ic_bin, BIN,
+                        summary = { o.list("removed").size.takeIf { it > 0 }?.toString() }),
                 )),
             )
         }
@@ -241,9 +245,7 @@ class AdminActivity : ConnectBaseActivity() {
             )),
             SettingsSection(null, listOf(
                 SettingsRow.Action(s(R.string.cn_remove_person), s(R.string.cn_remove_person_info), danger = true, visible = { !isMe }) { a ->
-                    PlentyDialogs.show(a, s(R.string.cn_remove_person), s(R.string.cn_remove_person_sure, name), s(R.string.cn_remove_person), {
-                        change("DELETE", "/api/v1/web/people/$id") { finishPage() }
-                    }, s(org.fossify.commons.R.string.cancel))
+                    removePerson(a, id, name)
                 },
             )),
             SettingsSection(s(R.string.cn_their_phones), o.list("users").firstOrNull { it.str("id") == id }.list("devices").map { d ->
@@ -252,6 +254,73 @@ class AdminActivity : ConnectBaseActivity() {
             }.ifEmpty { listOf(SettingsRow.Note("—")) }),
         )
         return SettingsPage(PERSON + id, name, org.fossify.commons.R.drawable.plenty_ic_person, s(R.string.cn_person_desc), sections)
+    }
+
+    /** Taking someone off: keep their data, or have it deleted in 30 days (with a last warning). Either way, to the recycle bin. */
+    private fun removePerson(a: android.app.Activity, id: String, name: String) {
+        PlentyDialogs.choose(a, s(R.string.cn_remove_person_title, name), s(R.string.cn_remove_person_sure, name), listOf(
+            family.plenty.ui.PlentyChoice(s(R.string.cn_remove_keep), s(R.string.cn_remove_keep_info)) {
+                change("DELETE", "/api/v1/web/people/$id?data=keep") { finishPage() }
+            },
+            family.plenty.ui.PlentyChoice(s(R.string.cn_remove_delete), s(R.string.cn_remove_delete_info), danger = true) {
+                PlentyDialogs.show(a, s(R.string.cn_are_you_sure), s(R.string.cn_remove_delete_sure, name), s(R.string.cn_remove_delete), {
+                    change("DELETE", "/api/v1/web/people/$id?data=delete") { finishPage() }
+                }, s(org.fossify.commons.R.string.cancel))
+            },
+        ))
+    }
+
+    /** The recycle bin: people who left or were removed, with their data kept or waiting to be deleted. */
+    private fun bin(): SettingsPage {
+        val o = get(OVERVIEW)
+        val removed = o.list("removed")
+        val sections = if (o == null) waiting(OVERVIEW) else listOf(
+            SettingsSection(null, removed.map { p ->
+                val pid = p.str("id") ?: ""
+                val pname = p.str("name") ?: "?"
+                val at = p.long("deleteAt")
+                SettingsRow.Page(pname, org.fossify.commons.R.drawable.plenty_ic_person, BIN_PERSON + pid,
+                    summary = { if (at != null && at > 0) s(R.string.cn_bin_deleted_on, android.text.format.DateFormat.getMediumDateFormat(this).format(java.util.Date(at))) else s(R.string.cn_bin_kept) })
+            }.ifEmpty { listOf(SettingsRow.Note(s(R.string.cn_bin_empty))) }),
+            SettingsSection(null, listOf(SettingsRow.Note(s(R.string.cn_bin_note)))),
+        )
+        return SettingsPage(BIN, s(R.string.cn_bin), org.fossify.commons.R.drawable.plenty_ic_bin, s(R.string.cn_bin_desc), sections)
+    }
+
+    private fun binPerson(id: String): SettingsPage {
+        val o = get(OVERVIEW)
+        val p = o.list("removed").firstOrNull { it.str("id") == id }
+        val name = p.str("name") ?: "?"
+        val at = p.long("deleteAt")?.takeIf { it > 0 }
+        val reload = listOf(OVERVIEW)
+        val sections = if (o == null) waiting(OVERVIEW) else if (p == null) listOf(SettingsSection(null, listOf(SettingsRow.Note(s(R.string.cn_bin_empty))))) else listOf(
+            SettingsSection(null, listOf(
+                SettingsRow.Note(if (at != null) s(R.string.cn_bin_deleted_on, android.text.format.DateFormat.getMediumDateFormat(this).format(java.util.Date(at))) else s(R.string.cn_bin_kept)),
+                SettingsRow.Action(s(R.string.cn_download_theirs), icon = org.fossify.commons.R.drawable.plenty_ic_data) { a ->
+                    PlentySettingsScreen.open(a, AdminActivity::class.java, "$DOWNLOAD:$id")
+                },
+                SettingsRow.Action(s(R.string.cn_bin_back), s(R.string.cn_bin_back_info)) { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_bin_back), s(R.string.cn_bin_back_sure, name), s(R.string.cn_bin_back), {
+                        change("POST", "/api/v1/web/people/$id/back", reload = reload) { finishPage(); addPhone(id) }
+                    }, s(org.fossify.commons.R.string.cancel))
+                },
+                if (at != null) SettingsRow.Action(s(R.string.cn_bin_keep)) { _ ->
+                    change("POST", "/api/v1/web/people/$id/keep", reload = reload)
+                } else SettingsRow.Action(s(R.string.cn_bin_delete_later)) { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_bin_delete_later), s(R.string.cn_bin_delete_later_sure, name), s(R.string.cn_bin_delete_later), {
+                        change("POST", "/api/v1/web/people/$id/delete-later", reload = reload)
+                    }, s(org.fossify.commons.R.string.cancel))
+                },
+            )),
+            SettingsSection(null, listOf(
+                SettingsRow.Action(s(R.string.cn_bin_delete_now), danger = true) { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_are_you_sure), s(R.string.cn_bin_delete_now_sure, name), s(R.string.cn_bin_delete_now), {
+                        change("DELETE", "/api/v1/web/people/$id?now=1", reload = reload) { finishPage() }
+                    }, s(org.fossify.commons.R.string.cancel))
+                },
+            )),
+        )
+        return SettingsPage(BIN_PERSON + id, name, org.fossify.commons.R.drawable.plenty_ic_person, s(R.string.cn_bin_person_desc), sections)
     }
 
     // ---- phones
@@ -273,7 +342,8 @@ class AdminActivity : ConnectBaseActivity() {
         val o = get(OVERVIEW)
         val d = o.list("users").flatMap { it.list("devices") }.firstOrNull { it.str("id") == id }
         val name = d.str("name") ?: "?"
-        val mine = d.list("apps").any { it.str("device") == Api.client(this).deviceId }
+        // the phone you're holding (the server says, by any of its apps): not offered for removing
+        val mine = d.bool("here") || d.list("apps").any { it.str("device") == Api.client(this).deviceId }
         val sections = if (o == null) waiting(OVERVIEW) else if (d == null) listOf(SettingsSection(null, listOf(SettingsRow.Note(s(R.string.cn_failed, "?"))))) else listOf(
             SettingsSection(null, listOf(
                 SettingsRow.Action(s(R.string.cn_last_seen), value = { ago(d.long("seen")) }) {},
@@ -751,7 +821,7 @@ class AdminActivity : ConnectBaseActivity() {
         val o = get(OVERVIEW)
         val sections = if (o == null) waiting(OVERVIEW) else {
             val counts = o.obj("counts")
-            val people = o.list("people")
+            val people = o.list("people") + o.list("removed")
             listOf(
                 SettingsSection(null, listOf(
                     SettingsRow.Choice(
@@ -803,6 +873,8 @@ class AdminActivity : ConnectBaseActivity() {
         const val MAPS_PATH = "/api/v1/web/maps"
         const val PEOPLE = "people"
         const val PERSON = "person:"
+        const val BIN = "bin"
+        const val BIN_PERSON = "binperson:"
         const val PHONES = "phones"
         const val PHONE = "phone:"
         const val HA = "ha"

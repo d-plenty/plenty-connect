@@ -177,3 +177,20 @@ A calendar's owner can make a view-only link anyone can subscribe to in any cale
 ## Errors
 
 Every error is `{ error: <code>, message: <plain words to show the person> }` with an HTTP status.
+
+
+## Leaving, removing people, and the recycle bin (0.9.1)
+
+- `POST /api/v1/leave` (signed): no body, just this app; `{ "all": true }`, every app on this phone;
+  `{ "everywhere": true, "deleteData": false|true }`, the person leaves the server altogether (every phone of theirs).
+  Their data is kept, or deleted 30 days later (`deleteAt` in the answer). The only admin can't leave altogether.
+- `DELETE /api/v1/web/people/<id>?data=keep|delete` (admin): the same, done by an admin. `?now=1` deletes someone
+  already in the recycle bin for good, straight away.
+- `POST /api/v1/web/people/<id>/keep|delete-later|back` (admin): keep their data after all, have it deleted in 30
+  days, or bring them back onto the server (their data kept). A QR code made for someone in the bin brings them back too.
+- The overview and users lists carry `removed`: the recycle bin, each with `gone` (when), `deleteAt` (or null) and
+  `records` (how many things they own). The server deletes anyone whose `deleteAt` has passed, once a minute.
+- An app joining again on a phone it was on before (same phone group, person and app) gets its old device record
+  back, with the new key, so what it already put on the server is still its own and nothing is copied. The old key
+  stays shut out.
+- Device lists asked for from a phone mark that phone's entry `here: true`, so it isn't offered for removing.

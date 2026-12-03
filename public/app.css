@@ -179,3 +179,10 @@ dialog.wide { max-width: min(640px, 96vw); width: 100%; }
 dialog .card-body h2 { margin-bottom: 4px; }
 dialog .qr-wrap .field.wide { width: 100%; text-align: left; }
 @media (max-width: 600px) { .card-head .actions { justify-content: flex-start; } }
+
+/* a choice in a dialog (removing someone: keep or delete their data) */
+.choose { padding: 24px; display: grid; gap: 14px; }
+.choose h2 { margin: 0; }
+.choose p { margin: 0; }
+.choose-option { display: grid; gap: 6px; }
+.choose-option .btn { width: 100%; justify-content: center; }
