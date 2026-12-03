@@ -51,6 +51,17 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | PUT | `/api/v1/maps/([^/]+)` | A joined phone (streamed up, checked by sha256) | Offline map regions kept on the server. |
 | POST | `/api/v1/ha/calendar` | A joined phone (signed) | Add, change or delete an event in a Home Assistant calendar that allows it (people with Home Assistant only). |
 | POST | `/api/v1/links/refresh` | A joined phone (signed) | Fetch calendar links again now. |
+| GET | `/api/v1/music/config` | A joined phone (signed) | Plenty Music: whether requests are set up (and need approval, allow whole artists), and the household's Music Assistant. |
+| POST | `/api/v1/music/requests` | A joined phone (signed) | Plenty Music: request a song (its single, else its album), an album, or everything by an artist from Lidarr. |
+| GET | `/api/v1/music/requests` | A joined phone (signed) | Plenty Music: this person's requests and where they're at. |
+| POST | `/api/v1/music/links` | A joined phone (signed) | Plenty Music: "open in" links for a song found with Listen (Odesli, one key for the household, cached a week). |
+| POST | `/api/v1/music/finds` | A joined phone (signed) | Plenty Music: save a song found with Listen to this person's finds. |
+| GET | `/api/v1/web/music` | The web page (signed in) | Music tab: Lidarr, Music Assistant, Odesli and the requests. |
+| PUT | `/api/v1/web/music/lidarr` | The web page (signed in) | Connect Lidarr (address and API key, sealed on disk; never sent to phones). |
+| PUT | `/api/v1/web/music/assistant` | The web page (signed in) | Share Music Assistant (address and token) with the household. |
+| PATCH | `/api/v1/web/music` | The web page (signed in) | Root folder, profiles, approval, whole-artist requests, Odesli key. |
+| DELETE | `/api/v1/web/music/(lidarr\|assistant)` | The web page (signed in) | Disconnect Lidarr, or stop sharing Music Assistant. |
+| POST | `/api/v1/web/music/requests/(req_[A-Za-z0-9_-]{8})/(approve\|refuse)` | The web page (signed in) | Approve or refuse a waiting request. |
 | GET | `/api/v1/web/backups` | The web page (signed in) | Web page: backups |
 | POST | `/api/v1/web/backups` | The web page (signed in) | Web page: backups |
 | POST | `/api/v1/web/backups/restore` | The web page (signed in) | Web page: restore |

@@ -145,7 +145,7 @@ const state = { about: null, overview: null };
 const TABS = [
   ['overview', 'Overview'], ['users', 'Users'], ['calls', 'Calls'], ['messages', 'Messages'], ['contacts', 'Contacts'],
   ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['maps', 'Maps'],
-  ['home-assistant', 'Home Assistant'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
+  ['home-assistant', 'Home Assistant'], ['music', 'Music'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
 ];
 const tabNow = () => {
   const t = location.hash.replace(/^#\/?/, '').split('?')[0];
@@ -400,6 +400,76 @@ async function addPhone(personId) {
   who.addEventListener('change', make);
   body.append(h('label', { class: 'field wide', for: 'qr-who' }, 'Whose device is it?', who), out, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Done'));
   make();
+}
+
+// ------------------------------------------------------------------ Music (Plenty Music)
+async function musicTab() {
+  const st = await api('GET', '/api/v1/web/music');
+  const cards = [];
+  // Lidarr: requests
+  if (!st.lidarr) {
+    const err = h('div');
+    const f = h('form', { class: 'card-body', novalidate: true },
+      h('div', { class: 'form' },
+        field('Lidarr address', 'url', { value: 'http://192.168.1.10:8686', hint: 'The address you open Lidarr with.' }),
+        field('API key', 'key', { type: 'password', hint: 'In Lidarr: Settings → General → Security → API Key.' })),
+      err, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Connect')));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      err.replaceChildren(message('note', 'Checking Lidarr…'));
+      try { await api('PUT', '/api/v1/web/music/lidarr', { url: f.url.value, key: f.key.value }); route(); } catch (ex) { err.replaceChildren(message('error', ex.message)); }
+    });
+    cards.push(card('Requests (Lidarr)', f, { sub: 'People ask for music from Plenty Music (a song, an album, or everything by an artist) and the server adds it to Lidarr. Lidarr\'s key stays here; phones never see it.' }));
+  } else {
+    const L = st.lidarr;
+    const ch = L.choices ?? {};
+    const select = (label, key, list, val, show) => {
+      const id = `mu-${key}`;
+      const s = h('select', { id, onchange: async (e) => { const v = e.target.value; await api('PATCH', '/api/v1/web/music', { [key]: key === 'rootFolder' ? v : Number(v) }); route(); } },
+        (list ?? []).map((x) => h('option', { value: x.id ?? x.path, selected: String(x.id ?? x.path) === String(val) }, show(x))));
+      return h('div', { class: 'setting' }, h('label', { class: 'grow name', for: id }, label), s);
+    };
+    const toggle = (key, name, sub) => h('div', { class: 'setting' }, h('div', { class: 'grow' }, h('span', { class: 'name', id: `mu-${key}` }, name), h('span', { class: 'muted' }, sub)),
+      switchBtn(`mu-${key}`, L[key], async () => { await api('PATCH', '/api/v1/web/music', { [key]: !L[key] }); route(); }));
+    cards.push(card('Requests (Lidarr)', h('div', { class: 'card-body' },
+      ch.error ? message('error', ch.error) : message('good', `Connected to Lidarr ${L.version} at ${L.url}`),
+      select('Root folder', 'rootFolder', ch.roots, L.rootFolder, (r) => r.path),
+      select('Quality profile', 'qualityProfileId', ch.quality, L.qualityProfileId, (q) => q.name),
+      select('Metadata profile', 'metadataProfileId', ch.metadata, L.metadataProfileId, (q) => `${q.name}${q.albums?.length ? ` (${q.albums.join(', ')})` : ''}`),
+      toggle('approval', 'Admins approve requests first', 'Requests from people who aren\'t admins wait here until you say yes'),
+      toggle('wholeArtist', 'Allow whole-artist requests', 'Everything by an artist: every studio album, and new ones as they come out'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn btn-danger', onclick: async () => { if (!confirm('Disconnect Lidarr? Requests stop working until it\'s connected again.')) return; await api('DELETE', '/api/v1/web/music/lidarr'); route(); } }, 'Disconnect'))),
+    { sub: 'A song request gets its single if there is one, otherwise the album it\'s on (Lidarr gets whole releases). Only the requested release is monitored, so an artist\'s whole back catalogue doesn\'t come with it.' }));
+    const rows = st.requests.map((r) => h('div', { class: 'setting' },
+      h('div', { class: 'grow' }, h('span', { class: 'name' }, `${r.title} · ${r.artist}`), h('span', { class: 'muted' }, `${r.kind} · ${r.who} · ${ago(Number(r.at))} · ${r.status}${r.message ? ` · ${r.message}` : ''}`)),
+      r.status === 'waiting' ? h('div', { class: 'actions' },
+        h('button', { class: 'btn btn-small btn-primary', onclick: async () => { await api('POST', `/api/v1/web/music/requests/${r.id}/approve`); route(); } }, 'Approve'),
+        h('button', { class: 'btn btn-small', onclick: async () => { await api('POST', `/api/v1/web/music/requests/${r.id}/refuse`); route(); } }, 'Refuse')) : null));
+    cards.push(card('Requests', h('div', {}, rows.length ? rows : h('p', { class: 'empty' }, 'No requests yet.'))));
+  }
+  // Music Assistant
+  const maErr = h('div');
+  const maForm = h('form', { class: 'card-body', novalidate: true },
+    st.musicAssistant ? message('good', `Shared with everyone: ${st.musicAssistant.url}`) : null,
+    h('div', { class: 'form' },
+      field('Music Assistant address', 'url', { value: st.musicAssistant?.url ?? 'http://homeassistant.local:8095', hint: 'Music Assistant 2.7 or newer.' }),
+      field('Token', 'token', { type: 'password', hint: 'In Music Assistant: Settings → Users → Create token. Leave empty to keep the current one.' })),
+    maErr, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, st.musicAssistant ? 'Save' : 'Connect'),
+      st.musicAssistant ? h('button', { class: 'btn btn-danger', type: 'button', onclick: async () => { await api('DELETE', '/api/v1/web/music/assistant'); route(); } }, 'Stop sharing') : null));
+  maForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    maErr.replaceChildren(message('note', 'Checking Music Assistant…'));
+    try { const r = await api('PUT', '/api/v1/web/music/assistant', { url: maForm.url.value, token: maForm.token.value }); maErr.replaceChildren(message('good', `Connected: ${r.players} speakers`)); setTimeout(route, 1200); } catch (ex) { maErr.replaceChildren(message('error', ex.message)); }
+  });
+  cards.push(card('Speakers (Music Assistant)', maForm, { sub: 'Set up once here and every phone in the household can play on Music Assistant\'s speakers and groups from Plenty Music.' }));
+  // Odesli
+  const oErr = h('div');
+  const oForm = h('form', { class: 'card-body', novalidate: true },
+    h('div', { class: 'form' }, field('Odesli API key', 'key', { type: 'password', hint: st.odesli ? 'A key is saved. Paste a new one to change it, or clear it with a single space.' : 'Optional. Email developers@song.link for one; without it lookups are limited.' })),
+    oErr, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save')));
+  oForm.addEventListener('submit', async (e) => { e.preventDefault(); try { await api('PATCH', '/api/v1/web/music', { odesliKey: oForm.key.value }); route(); } catch (ex) { oErr.replaceChildren(message('error', ex.message)); } });
+  cards.push(card('Open in other apps (Odesli)', oForm, { sub: 'When Listen finds a song, Plenty Music offers it in Apple Music, Spotify, YouTube Music and others. The server looks these up for the household with one key, and remembers them for a week.' }));
+  return cards;
 }
 
 // ------------------------------------------------------------------ the tabs
@@ -1127,6 +1197,7 @@ async function route() {
     case 'todo': content = await todoTab(); break;
     case 'maps': content = await mapsTab(); break;
     case 'home-assistant': content = await haTab(); break;
+    case 'music': content = await musicTab(); break;
     case 'backups': content = await backupsTab(); break;
     case 'download': content = downloadTab(); break;
     case 'settings': content = settingsTab(); break;

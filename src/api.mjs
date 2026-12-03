@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.9.3';
+export const VERSION = '0.9.4';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -33,7 +33,7 @@ const cleanName = (n, what = 'name') => {
   return s;
 };
 
-export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, backups, maps, restoreLater = null, trustProxy = false, updater = null, storageLimit = 0 } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, links, backups, maps, restoreLater = null, trustProxy = false, updater = null, storageLimit = 0 } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   /**
    * Who is asking. Proxy headers are only believed with PLENTY_TRUST_PROXY, and only when the connection itself
@@ -880,6 +880,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return maps.receive(req, name, sha, { version: query.get('version'), by: dev.id });
   });
   /** A phone adds, changes or deletes an event in a Home Assistant calendar (where Home Assistant allows it). */
+  // ---- Plenty Music: requests to Lidarr, Music Assistant, link lookups, song finds (music.mjs) ----
+  on('GET', '/api/v1/music/config', 'phone', () => music.phoneConfig());
+  on('POST', '/api/v1/music/requests', 'phone', ({ body, dev }) => music.request(dev.person, body));
+  on('GET', '/api/v1/music/requests', 'phone', ({ dev }) => music.myRequests(dev.person));
+  on('POST', '/api/v1/music/links', 'phone', ({ body }) => music.links(body));
+  on('POST', '/api/v1/music/finds', 'phone', ({ body, dev }) => music.addFind(dev.person, body));
   on('POST', '/api/v1/ha/calendar', 'phone', ({ body, dev }) => ha.editCalendarEvent({ op: String(body.op ?? ''), calendar: String(body.calendar ?? ''), id: body.id, event: body.event, person: dev.person }));
   on('POST', '/api/v1/links/refresh', 'phone', async ({ dev, body }) => {
     const row = S.getRecord('calendars', String(body.calendar ?? ''));
@@ -917,6 +923,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   // ---- web: Home Assistant ----
+  on('GET', '/api/v1/web/music', 'web', () => music.status());
+  on('PUT', '/api/v1/web/music/lidarr', 'web', async ({ body }) => { await music.connectLidarr(body); return music.status(); });
+  on('PUT', '/api/v1/web/music/assistant', 'web', ({ body }) => music.setMusicAssistant(body));
+  on('PATCH', '/api/v1/web/music', 'web', ({ body }) => { music.setOptions(body); return music.status(); });
+  on('DELETE', '/api/v1/web/music/(lidarr|assistant)', 'web', ({ m }) => { music.disconnect(m[1] === 'assistant' ? 'ma' : 'lidarr'); return music.status(); });
+  on('POST', '/api/v1/web/music/requests/(req_[A-Za-z0-9_-]{8})/(approve|refuse)', 'web', ({ m }) => music.decide(m[1], m[2] === 'approve'));
   on('GET', '/api/v1/web/ha', 'web', () => ha.status());
   on('PUT', '/api/v1/web/ha', 'web', ({ body }) => ha.connect({ url: body.url, token: body.token, auto: body.auto ?? true }));
   on('PATCH', '/api/v1/web/ha', 'web', ({ body }) => {
