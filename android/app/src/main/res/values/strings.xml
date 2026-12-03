@@ -217,6 +217,7 @@
     <!-- Settings -->
     <string name="cn_settings_desc">How Plenty Connect looks, your server, privacy and help.</string>
     <string name="cn_app_label">The app</string>
+    <string name="cn_server_things">Linked and kept on the server</string>
     <string name="cn_about">About</string>
     <string name="cn_about_desc">Version, licence and source code.</string>
     <string name="cn_version">Version</string>

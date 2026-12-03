@@ -156,7 +156,7 @@ class AdminActivity : ConnectBaseActivity() {
                 )
             ),
             SettingsSection(
-                s(R.string.cn_app_label), listOf(
+                s(R.string.cn_server_things), listOf(
                     SettingsRow.Page(s(R.string.cn_ha), org.fossify.commons.R.drawable.plenty_ic_home, HA),
                     SettingsRow.Page(s(R.string.cn_links), org.fossify.commons.R.drawable.plenty_ic_globe, LINKS),
                     SettingsRow.Page(s(R.string.cn_backups), org.fossify.commons.R.drawable.plenty_ic_backup, BACKUPS),
