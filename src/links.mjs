@@ -8,6 +8,7 @@ import { b64u, sha256, viewOnlyShare } from './store.mjs';
 
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIMEOUT = 20_000;
+const DAY = 86_400_000;
 const REFRESH = { hourly: 3600_000, daily: 86400_000, weekly: 7 * 86400_000 };
 
 // ---------------------------------------------------------------- a small iCalendar reader
@@ -186,7 +187,10 @@ export function makeLinks(S, { now = () => Date.now(), log = () => {}, fetchFn =
         for (const e of events.slice(0, 20000)) {
           const id = base + b64u(sha256(`${e.uid}\n${e.recurrenceId ?? ''}`)).slice(0, 20);
           keep.add(id);
-          const data = { calendar: calId, title: e.title ?? '', start: e.start, end: e.end ?? null, allDay: !!e.allDay, tz: e.tz ?? null, location: e.location ?? null, notes: e.notes ?? null, rrule: e.rrule ?? null, readOnly: true };
+          // an all-day event's DTEND is the day after it ends; Plenty keeps the day it ends on (as Home Assistant's
+          // are kept, and as the phones keep them), or a one-day event showed as two
+          const end = e.allDay && e.end != null ? Math.max(e.start, e.end - DAY) : (e.end ?? null);
+          const data = { calendar: calId, title: e.title ?? '', start: e.start, end, allDay: !!e.allDay, tz: e.tz ?? null, location: e.location ?? null, notes: e.notes ?? null, rrule: e.rrule ?? null, readOnly: true };
           const cur = S.getRecord('events', id);
           const curData = cur && !cur.deleted ? S.readData(cur) : null;
           if (!curData || JSON.stringify(curData) !== JSON.stringify(data) || cur.share !== share) {

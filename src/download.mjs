@@ -61,7 +61,9 @@ export function ics(rows, name = null) {
   for (const { id, data: e } of rows) {
     lines.push('BEGIN:VEVENT', `UID:${esc(id)}@plenty`, `DTSTAMP:${icsDate(e.updated ?? Date.now())}`);
     lines.push(e.allDay ? `DTSTART;VALUE=DATE:${icsDate(e.start, true)}` : `DTSTART:${icsDate(e.start)}`);
-    if (e.end) lines.push(e.allDay ? `DTEND;VALUE=DATE:${icsDate(e.end, true)}` : `DTEND:${icsDate(e.end)}`);
+    // all day: Plenty keeps the day it ends on; a calendar file wants the day after (DTEND isn't part of the event)
+    if (e.allDay) lines.push(`DTEND;VALUE=DATE:${icsDate(Math.max(e.end ?? e.start, e.start) + 86_400_000, true)}`);
+    else if (e.end) lines.push(`DTEND:${icsDate(e.end)}`);
     lines.push(`SUMMARY:${esc(e.title)}`);
     if (e.location) lines.push(`LOCATION:${esc(e.location)}`);
     if (e.notes) lines.push(`DESCRIPTION:${esc(e.notes)}`);

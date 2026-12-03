@@ -336,6 +336,10 @@ test('calendar links: added on the web page, fetched by the server, shared view-
   const ev = got.filter((c) => c.c === 'events' && c.owner !== 'ha');
   assert.equal(ev.length, 2);
   assert.ok(ev.every((e) => e.share === 'household:view' && e.data.readOnly));
+  // a one-day all-day event (DTEND the next day) ends on the day it starts, as phones keep them
+  const term = ev.find((e) => e.data.title === 'Term 1 starts');
+  assert.equal(term.data.allDay, true);
+  assert.equal(term.data.end, term.data.start);
   const edit = await me.call('POST', '/api/v1/sync', { changes: [{ c: 'events', id: ev[0].id, base: ev[0].rev, data: { title: 'x' } }] });
   assert.equal(edit.json.results[0].ok, true, 'the owner (who added it) can still edit; others are view-only');
 });
