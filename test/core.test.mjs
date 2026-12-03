@@ -170,6 +170,29 @@ test('clock alarms and voice recordings sync, and recordings download as a zip o
   assert.ok(z.buf.includes(Buffer.from('recordings.json')));
 });
 
+test('wallet cards and passes sync, ID cards never leave their owner, and the wallet downloads as a zip', async () => {
+  const photo = Buffer.from('fake jpeg bytes of the front of a card');
+  const pass = Buffer.from('fake pkpass zip bytes');
+  const p1 = await declan.call('PUT', '/api/v1/files', null, { raw: photo, type: 'image/jpeg' });
+  const p2 = await declan.call('PUT', '/api/v1/files', null, { raw: pass, type: 'application/vnd.apple.pkpass' });
+  const put = await declan.call('POST', '/api/v1/sync', { lastWins: true, changes: [
+    { c: 'wallet', id: 'w1', share: 'household', data: { kind: 'card', name: 'FreshMart Rewards', number: '9300601482215', format: 'EAN_13', front: p1.json.hash } },
+    { c: 'wallet', id: 'w2', data: { kind: 'pass', name: 'Coral Air TSV to BNE', number: 'M1TAYLOR', format: 'QR_CODE', pass: p2.json.hash } },
+    { c: 'wallet', id: 'w3', share: 'household', data: { kind: 'id', name: 'Driver licence', number: '123456789', format: 'PDF_417' } },
+  ] });
+  assert.ok(put.json.results.every((r) => r.ok), JSON.stringify(put.json));
+  assert.equal(put.json.results[0].share, 'household');
+  assert.equal(put.json.results[2].share, 'private', 'an ID card stays private');
+  const jessSees = await jess.call('GET', '/api/v1/sync?c=wallet&since=0');
+  assert.deepEqual(jessSees.json.changes.filter((c) => !c.deleted).map((c) => c.id), ['w1'], 'the household sees the shared card only');
+  const z = await web('GET', '/api/v1/web/download/wallet');
+  assert.equal(z.buf.readUInt32LE(0), 0x04034b50);
+  assert.ok(z.buf.includes(Buffer.from('FreshMart Rewards/front.jpg')));
+  assert.ok(z.buf.includes(Buffer.from('pass.pkpass')));
+  assert.ok(z.buf.includes(photo) && z.buf.includes(pass));
+  assert.ok(z.buf.includes(Buffer.from('wallet.json')));
+});
+
 test('a removed phone is told so', async () => {
   assert.equal((await web('DELETE', `/api/v1/web/phones/${jess.id}`)).status, 200);
   const r = await jess.call('GET', '/api/v1/hello');

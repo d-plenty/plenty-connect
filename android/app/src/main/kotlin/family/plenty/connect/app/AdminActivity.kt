@@ -490,6 +490,7 @@ class AdminActivity : ConnectBaseActivity() {
         "maps" -> "Plenty Maps"
         "clock" -> "Plenty Clock"
         "recorder" -> "Plenty Voice Recorder"
+        "wallet" -> "Plenty Wallet"
         "connect" -> "Plenty Connect"
         else -> app
     }

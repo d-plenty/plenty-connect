@@ -144,6 +144,7 @@ The words for a share are the same everywhere: "Only Declan" (the owner; "Only a
 | `settings` | `{ app, values: {...} }` |
 | `alarms` | an alarm `{ kind: "alarm", hour, minute, days: [1-7, Monday first], label, on, sound, vibrate, snooze }`, a saved timer `{ kind: "timer", label, seconds }` or a world clock `{ kind: "city", zone, name, order }` |
 | `recordings` | `{ name, file: <hash of the audio>, ext, seconds, made: <ms>, size, starred, note }` |
+| `wallet` | a card, pass or ID card: `{ kind: "card"\|"pass"\|"id", name, number, format: <ZXing barcode format, or "NONE">, shown, colour: "#RRGGBB", group, note, balance, unit, from: <ms>, expiry: <ms>, starred, archived, front: <hash of a photo>, back: <hash of a photo>, pass: <hash of the .pkpass>, when: <ms, for passes>, where, made: <ms> }`. An ID card is always private: the server ignores any other share for it. |
 
 ## Done by the server
 
