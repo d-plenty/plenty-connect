@@ -1,0 +1,52 @@
+# Plenty Connect with Docker Compose (Dockge, Portainer and the like take this file as it is).
+#
+# The second service, plenty-updater, is what the Update button on the web page (and in the Plenty Connect app)
+# asks to update the server: it pulls the new image and restarts plenty-connect. Plenty Connect itself never
+# touches Docker. Put the same long random token in both places below (any 32+ letters and numbers; one way to make
+# one: openssl rand -hex 24). Already running Plenty Connect? Add PLENTY_UPDATE_TOKEN, the labels and the whole
+# plenty-updater block to your own file, keeping your own ports, data folder and settings: see the README.
+services:
+  plenty-connect:
+    image: ghcr.io/d-plenty/plenty-connect:latest
+    container_name: plenty-connect
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    environment:
+      TZ: Australia/Brisbane
+      PLENTY_UPDATE_TOKEN: change-me-to-a-long-random-token
+      # phones must use the encrypted link for everything (every app since 0.2.0 does)
+      PLENTY_REQUIRE_ENCRYPTION: "1"
+      # Behind Cloudflare Tunnel: "cloudflare". Behind your own reverse proxy: "1". Then remove "ports:" above,
+      # so nothing reaches the server around the proxy.
+      # PLENTY_TRUST_PROXY: "cloudflare"
+      # Keep the data key off the data disk (see docs/configuration.md): a copy of ./data alone then can't be read.
+      # PLENTY_DATA_KEY_FILE: /run/secrets/plenty-data-key
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  plenty-updater:
+    image: nickfedor/watchtower:latest
+    container_name: plenty-updater
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      TZ: Australia/Brisbane
+      WATCHTOWER_HTTP_API_ENDPOINTS: update
+      WATCHTOWER_HTTP_API_TOKEN: change-me-to-a-long-random-token
+      # only ever touches containers labelled for it (plenty-connect), never anything else on the machine
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    # no ports: only plenty-connect, on this stack's own network, can reach it

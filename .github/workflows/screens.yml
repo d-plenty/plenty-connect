@@ -1,0 +1,54 @@
+name: Screens
+# Opens the app on an Android emulator and goes through first open, every tab, and every settings page and
+# button, in light and dark, then the icon on the home screen. Screenshots and a report go to the ci-results
+# branch (folder "screens"). Runs on every push to main, or start it by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/screens.yml']
+concurrency:
+  group: screens-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  screens:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - name: Build the app
+        run: |
+          set -o pipefail
+          (cd android && ./gradlew --no-daemon :app:assembleFossDebug) 2>&1 | tee build.log
+          cp "$(ls android/app/build/outputs/apk/foss/debug/*.apk | head -1)" screens.apk
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Go through every screen
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          script: python3 android/plenty-apps/tools/screens.py screens.apk out 2>&1 | tee -a build.log
+      - name: Save the screenshots and report
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          [ -f out/report.md ] && cp out/report.md report.md
+          bash android/plenty-apps/tools/publish_ci_result.sh screens "${{ job.status }}" build.log report.md out/shots

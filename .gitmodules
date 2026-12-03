@@ -1,0 +1,3 @@
+[submodule "android/plenty-apps"]
+	path = android/plenty-apps
+	url = https://github.com/d-plenty/plenty-apps

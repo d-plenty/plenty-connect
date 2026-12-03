@@ -1,0 +1,21 @@
+name: Household
+# Joins this app to a test Plenty Connect household on an Android emulator and goes through every screen, joined
+# (the shared workflow and its test household are in d-plenty/plenty-apps). Runs on every push to main, or by hand.
+# Screenshots and a report go to the ci-results branch (folder "household").
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+concurrency:
+  group: household-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  household:
+    uses: d-plenty/plenty-apps/.github/workflows/household.yml@main
+    with:
+      build: ':app:assembleFossDebug'
+      apk: 'android/app/build/outputs/apk/foss/debug'
+      dir: 'android'
+      shared: 'android/plenty-apps'
