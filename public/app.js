@@ -92,8 +92,8 @@ const ago = (ms) => {
   return new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 };
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
-const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder', wallet: 'Plenty Wallet' };
-const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file', recordings: '.zip of the audio', wallet: '.zip with photos and passes' };
+const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder', wallet: 'Plenty Wallet', recipes: 'Plenty Recipes' };
+const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file', recordings: '.zip of the audio', wallet: '.zip with photos and passes', recipes: '.zip with photos', mealplan: '.json file' };
 
 // ------------------------------------------------------------------ accessibility and look (this browser only)
 const PREF_KEY = 'plenty-connect-look';
@@ -144,7 +144,7 @@ async function api(method, path, body) {
 const state = { about: null, overview: null };
 const TABS = [
   ['overview', 'Overview'], ['users', 'Users'], ['calls', 'Calls'], ['messages', 'Messages'], ['contacts', 'Contacts'],
-  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['maps', 'Maps'],
+  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['recipes', 'Recipes'], ['maps', 'Maps'],
   ['home-assistant', 'Home Assistant'], ['music', 'Music'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
 ];
 const tabNow = () => {
@@ -1195,6 +1195,7 @@ async function route() {
     case 'calendars': content = await calendarsTab(); break;
     case 'notes': content = await listTab('Notes', [['notes', 'Notes on this server']], { make: 'notes', sub: 'Household notes are in a Household folder in Plenty Notes. Locked notes stay locked here.', emptyText: 'No notes yet. Tap New note, or they show up once Plenty Notes syncs.', groupWord: 'Folder' }); break;
     case 'todo': content = await todoTab(); break;
+    case 'recipes': content = await listTab('Recipes', [['recipes', 'Recipes on this server'], ['mealplan', 'Meal plan']], { sub: 'Recipes from Plenty Recipes, and the meals on everyone\'s plan. Photos are kept with each recipe.', emptyText: 'Nothing yet. It shows up once Plenty Recipes syncs.' }); break;
     case 'maps': content = await mapsTab(); break;
     case 'home-assistant': content = await haTab(); break;
     case 'music': content = await musicTab(); break;

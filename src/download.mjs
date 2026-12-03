@@ -1,6 +1,6 @@
 // "Download your data" on the web page: each kind of data in a file other apps can open.
 //   contacts -> .vcf (vCard 3.0)      calls, todo -> .csv      events -> .ics
-//   notes    -> .zip of .md files      recordings, wallet -> .zip with their files
+//   notes    -> .zip of .md files      recordings, wallet, recipes -> .zip with their files
 //   everything else -> .json
 // The record shapes are in docs/protocol.md ("What's in a record").
 // With a password, whatever it is goes in a .zip encrypted with AES-256 (zip()).
@@ -230,6 +230,27 @@ export function toDownload(coll, rows, getFile = () => null) {
         list.push(entry);
       }
       files.push({ name: 'wallet.json', bytes: Buffer.from(JSON.stringify(list, null, 2)) });
+      return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
+    }
+    case 'recipes': {
+      // recipes.json (Plenty Recipes reads it back in), and each recipe's photo beside it, named after the recipe
+      const used = new Set();
+      const files = [];
+      const list = [];
+      for (const { id, data: r } of rows) {
+        const entry = { id, ...r };
+        const f = r.photoFile ? getFile(r.photoFile) : null;
+        if (f) {
+          let name = safePath(r.name, id).replace(/\//g, '_');
+          while (used.has(name)) name += ' (2)';
+          used.add(name);
+          files.push({ name: `photos/${name}.jpg`, bytes: f.bytes });
+          entry.photo = `photos/${name}.jpg`;
+        }
+        delete entry.photoFile;
+        list.push(entry);
+      }
+      files.push({ name: 'recipes.json', bytes: Buffer.from(JSON.stringify({ app: 'Plenty Recipes', recipes: list }, null, 2)) });
       return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
     }
     default:

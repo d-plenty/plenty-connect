@@ -165,6 +165,8 @@ A calendar's owner can make a view-only link anyone can subscribe to in any cale
 | `alarms` | an alarm `{ kind: "alarm", hour, minute, days: [1-7, Monday first], label, on, sound, vibrate, snooze }`, a saved timer `{ kind: "timer", label, seconds }` or a world clock `{ kind: "city", zone, name, order }` |
 | `recordings` | `{ name, file: <hash of the audio>, ext, seconds, made: <ms>, size, starred, note }` |
 | `wallet` | a card, pass or ID card: `{ kind: "card"\|"pass"\|"id", name, number, format: <ZXing barcode format, or "NONE">, shown, colour: "#RRGGBB", group, note, balance, unit, from: <ms>, expiry: <ms>, starred, archived, front: <hash of a photo>, back: <hash of a photo>, pass: <hash of the .pkpass>, when: <ms, for passes>, where, made: <ms> }`. An ID card is always private: the server ignores any other share for it. |
+| `recipes` | a recipe (Plenty Recipes): `{ name, description, ingredients: [<line as written; "## " starts a heading>], steps: [<text>], notes, prepMinutes, cookMinutes, totalMinutes, serves, yield, effort: "easy"\|"medium"\|"project", tags: [], books: [], sourceUrl, sourceName, photoFile: <hash of the photo>, created: <ms>, modified: <ms> }` |
+| `mealplan` | a meal on the plan: `{ day: "yyyy-MM-dd", slot: "breakfast"\|"lunch"\|"dinner"\|"other", text, recipe: <the recipe's record id>, serves, name: <a label for the web page> }`. Shared with the household when the phone's Family meal plan is on. |
 
 ## Done by the server
 

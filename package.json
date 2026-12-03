@@ -1,8 +1,8 @@
 {
   "name": "plenty-connect",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
-  "description": "Plenty Connect: the self-hosted household server for the Plenty apps. Syncs and backs up contacts, calls, texts, calendars, notes, to-do lists and maps, runs Home Assistant for the household, and handles Plenty Music's requests (Lidarr) and speakers (Music Assistant).",
+  "description": "Plenty Connect: the self-hosted household server for the Plenty apps. Syncs and backs up contacts, calls, texts, calendars, notes, to-do lists, maps and recipes, runs Home Assistant for the household, and handles Plenty Music's requests (Lidarr) and speakers (Music Assistant).",
   "license": "GPL-3.0-only",
   "repository": { "type": "git", "url": "https://github.com/d-plenty/plenty-connect.git" },
   "type": "module",

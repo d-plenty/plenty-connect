@@ -627,6 +627,7 @@ class AdminActivity : ConnectBaseActivity() {
         "clock" -> "Plenty Clock"
         "recorder" -> "Plenty Voice Recorder"
         "wallet" -> "Plenty Wallet"
+        "recipes" -> "Plenty Recipes"
         "connect" -> "Plenty Connect"
         else -> app
     }

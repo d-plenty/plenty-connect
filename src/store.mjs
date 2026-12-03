@@ -32,6 +32,8 @@ export const COLLECTIONS = {
   alarms: 'Alarms, timers and world clocks',
   recordings: 'Voice recordings',
   wallet: 'Wallet cards, passes and tickets',
+  recipes: 'Recipes',
+  mealplan: 'Meal plan',
 };
 /**
  * How a record is shared:
