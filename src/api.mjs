@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload, ics } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.9.0';
+export const VERSION = '0.9.1';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -118,7 +118,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     S.setHouse(h);
   };
 
-  const personOut = (p) => p && { id: p.id, name: p.name, admin: !!p.admin, hasPassphrase: !!p.hasPass };
+  const personOut = (p) => p && { id: p.id, name: p.name, admin: !!p.admin, hasPassphrase: !!p.hasPass, gone: p.gone ?? null, deleteAt: p.leaveAt ?? null };
+  /** Everyone still on the server (not left or removed). */
+  const active = () => S.people().filter((p) => !p.gone);
+  /** The recycle bin: people who left or were removed, their data kept or waiting to be deleted. */
+  const removedOut = () => S.people().filter((p) => p.gone).map((p) => ({ ...personOut(p), records: S.ownedCount(p.id) }));
+  const LEAVE_DAYS = 30;
   const deviceOut = (d) => ({ id: d.id, name: d.name, person: d.person, app: d.app, version: d.version, apps: d.apps, added: d.added, seen: d.seen, synced: d.synced, removed: d.removed ?? null, device: d.grp ? `grp_${d.grp.slice(0, 12)}` : d.id });
   /** A phone's group: its Android ID (the same for every app signed with the Plenty key), hashed with this server's id. */
   const groupOf = (g) => {
@@ -283,13 +288,26 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     // an existing person itself, or anyone with a code could join as someone else and see their things.)
     let person = inv.person ? S.person(inv.person) : null;
     if (inv.person && !person) throw new HttpError(403, 'code', "The person that code was made for isn't on this server any more.");
+    // someone in the recycle bin, given a QR code again: back on the server, their data kept
+    if (person?.gone) {
+      S.bringBack(person.id);
+      S.note('person-back', { person: person.id, by: 'joined again' });
+    }
     if (!person) {
       person = S.addPerson(cleanName(body.name, 'name'));
       ha?.personAdded?.(person.id);
     }
-    const d = S.addDevice({ person: person.id, name: devName, pub: dev.pub, app: String(dev.app ?? '').slice(0, 40) || null, version: String(dev.version ?? '').slice(0, 20) || null, grp: groupOf(dev.group) });
-    if (!S.useInvite(body.code, d.id)) throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
-    S.note('phone-joined', { device: d.id, person: person.id, ip });
+    const app = String(dev.app ?? '').slice(0, 40) || null;
+    const version = String(dev.version ?? '').slice(0, 20) || null;
+    // the same app on the same phone, back again: its old record (and everything it put on the server) is its own again
+    const back = S.reviveDevice({ person: person.id, app, grp: groupOf(dev.group), pub: dev.pub });
+    const d = back ?? S.addDevice({ person: person.id, name: devName, pub: dev.pub, app, version, grp: groupOf(dev.group) });
+    if (back) S.touchDevice(d.id, { app, version });
+    if (!S.useInvite(body.code, d.id)) {
+      if (back) S.removeDevice(d.id);
+      throw new HttpError(403, 'code', 'That code was just used by another phone. Show a new QR code.');
+    }
+    S.note(back ? 'phone-rejoined' : 'phone-joined', { device: d.id, person: person.id, ip });
     return { ok: true, serverId: S.serverId, deviceId: d.id, deviceName: d.name, person: personOut(person), house: h.name, addresses: addresses(), box: S.boxKey.pub };
   });
   /**
@@ -320,7 +338,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       box: S.boxKey.pub,
       house: h.name,
       you: { device: dev.id, deviceName: me?.name ?? null, person: personOut(S.person(dev.person)), apps: S.sameDevice(dev.id).map((d) => ({ app: d.app, version: d.version, synced: d.synced })) },
-      people: S.people().map(personOut),
+      people: active().map(personOut),
       addresses: addresses(),
       rev: S.rev(),
       collections: Object.keys(COLLECTIONS),
@@ -443,7 +461,23 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   /** Leave: this app, or (all: true) every Plenty app on this phone. */
+  /**
+   * Leaving. Just this app; every app on this phone (all); or the server altogether (everywhere: every phone of
+   * yours, and you're off the server). Leaving altogether keeps your data on the server (an admin can bring you
+   * back), or asks for it to go (deleteData): it's deleted in 30 days, or sooner by an admin, who can download it first.
+   */
   on('POST', '/api/v1/leave', 'phone', ({ dev, body }) => {
+    if (body.everywhere === true) {
+      const person = S.person(dev.person);
+      if (person?.admin && S.admins().length <= 1) {
+        throw new HttpError(409, 'last-admin', "You're the only admin. Make someone else an admin first, so someone can still look after the server.");
+      }
+      const deleteAt = body.deleteData === true ? now() + LEAVE_DAYS * 86_400_000 : null;
+      S.setGone(dev.person, deleteAt);
+      ha?.personRemoved?.(dev.person);
+      S.note('person-left', { person: dev.person, device: dev.id, deleteAt });
+      return { ok: true, deleteAt };
+    }
     const which = body.all === true ? S.sameDevice(dev.id) : [S.device(dev.id)];
     for (const d of which) S.removeDevice(d.id);
     S.note('phone-left', { device: dev.id, apps: which.length });
@@ -457,7 +491,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
     return { ok: true };
   });
 
-  on('GET', '/api/v1/web/overview', 'web', ({ me }) => {
+  on('GET', '/api/v1/web/overview', 'web', ({ me, dev }) => {
     const h = S.house();
     const devices = S.devices();
     const lastSync = devices.reduce((m, d) => Math.max(m, d.synced ?? 0), 0) || null;
@@ -469,8 +503,9 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
       version: VERSION,
       addresses: addresses(),
       phones: devices.map(deviceOut),
-      people: S.people().map(personOut),
-      users: S.people().map((p) => ({ ...personOut(p), devices: devicesOf(p.id) })),
+      people: active().map(personOut),
+      users: active().map((p) => ({ ...personOut(p), devices: devicesOf(p.id, dev) })),
+      removed: removedOut(),
       lastSync,
       storage: S.storage(),
       counts,
@@ -524,22 +559,26 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
    * each last synced. Apps from before 0.6 don't say which phone they're on, so each shows as its own device
    * until it's updated.
    */
-  const devicesOf = (person) => {
+  const devicesOf = (person, here = null) => {
     const groups = new Map();
+    const hereGrp = here ? S.device(here.id)?.grp ?? null : null;
     for (const d of S.devices().filter((x) => x.person === person)) {
       const k = d.grp ?? d.id;
-      if (!groups.has(k)) groups.set(k, { id: d.id, name: d.name, added: d.added, seen: d.seen, synced: d.synced, apps: [] });
+      if (!groups.has(k)) groups.set(k, { id: d.id, name: d.name, added: d.added, seen: d.seen, synced: d.synced, here: false, apps: [] });
       const g = groups.get(k);
+      // the phone this is being asked from (any of its apps), so it isn't offered for removing
+      if (here && (d.id === here.id || (hereGrp && d.grp === hereGrp))) g.here = true;
       g.seen = Math.max(g.seen ?? 0, d.seen ?? 0) || null;
       g.synced = Math.max(g.synced ?? 0, d.synced ?? 0) || null;
       g.apps.push({ device: d.id, app: d.app, version: d.version, synced: d.synced, seen: d.seen, added: d.added });
     }
     return [...groups.values()];
   };
-  on('GET', '/api/v1/web/users', 'web', () => {
+  on('GET', '/api/v1/web/users', 'web', ({ dev }) => {
     const st = ha?.status?.() ?? { connected: false };
     return {
-      users: S.people().map((p) => ({ ...personOut(p), added: p.added, devices: devicesOf(p.id), homeAssistant: st.connected ? ha.canUse(p.id) : null })),
+      removed: removedOut(),
+      users: active().map((p) => ({ ...personOut(p), added: p.added, devices: devicesOf(p.id, dev), homeAssistant: st.connected ? ha.canUse(p.id) : null })),
     };
   });
   /** Rename or remove a whole device (every Plenty app on it), by any of its apps' ids. */
@@ -635,7 +674,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
   /** Who can be picked to share with, and the words for each choice (the same everywhere). */
   on('GET', '/api/v1/web/shares', 'web', () => ({
-    people: S.people().map(personOut),
+    people: active().map(personOut),
     choices: [
       { share: 'private', label: 'Only admins' },
       { share: 'household:view', label: 'Everyone in the household (view only)' },
@@ -665,15 +704,36 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, links, 
   });
 
   /** Take someone off the server, with their phones and everything they own (download it first if wanted). */
-  on('DELETE', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, me }) => {
+  /**
+   * Removing someone: off the server and into the recycle bin. Their data is kept (?data=keep, the default), or
+   * deleted in 30 days (?data=delete). Someone already in the bin can be deleted for good now (?now=1).
+   */
+  on('DELETE', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})', 'web', ({ m, me, query }) => {
     const p = S.person(m[1]);
     if (!p) throw new HttpError(404, 'not-found', "That person isn't on this server.");
     if (p.id === me.id) throw new HttpError(409, 'yourself', "You can't remove yourself. Ask another admin.");
+    if (query.get('now') === '1') {
+      if (!p.gone) throw new HttpError(409, 'not-removed', 'Remove them first; then they can be deleted for good from the recycle bin.');
+      const did = S.removePerson(p.id);
+      S.note('person-deleted', { person: p.id, by: me.id, ...did });
+      return { ok: true, ...did };
+    }
     if (p.admin && S.admins().length <= 1) throw new HttpError(409, 'last-admin', 'Someone has to be an admin. Make someone else an admin first.');
-    const did = S.removePerson(p.id);
+    const deleteAt = query.get('data') === 'delete' ? now() + LEAVE_DAYS * 86_400_000 : null;
+    S.setGone(p.id, deleteAt);
     ha?.personRemoved?.(p.id);
-    S.note('person-removed', { person: p.id, by: me.id, ...did });
-    return { ok: true, ...did };
+    S.note('person-removed', { person: p.id, by: me.id, deleteAt });
+    return { ok: true, deleteAt };
+  });
+  /** The recycle bin: keep their data after all, have it deleted in 30 days, or bring them back onto the server. */
+  on('POST', '/api/v1/web/people/(per_[A-Za-z0-9_-]{8})/(keep|back|delete-later)', 'web', ({ m, me }) => {
+    const p = S.person(m[1]);
+    if (!p?.gone) throw new HttpError(404, 'not-found', "That person isn't in the recycle bin.");
+    if (m[2] === 'keep') S.setLeaving(p.id, null);
+    else if (m[2] === 'delete-later') S.setLeaving(p.id, now() + LEAVE_DAYS * 86_400_000);
+    else S.bringBack(p.id);
+    S.note(`person-${m[2]}`, { person: p.id, by: me.id });
+    return { ok: true, person: personOut(S.person(p.id)) };
   });
 
   /** Your own passphrase. Signs you out everywhere. (On a phone, an admin's phone proves it's them instead.) */

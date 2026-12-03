@@ -301,6 +301,69 @@ function addressLines(a) {
     h('div', { class: 'addr-row' }, h('span', { class: 'addr-k' }, 'Local (at home)'), h('span', { class: 'addr-v' }, a.home ?? 'Not set')),
     h('div', { class: 'addr-row' }, h('span', { class: 'addr-k' }, 'Public (away from home)'), h('span', { class: 'addr-v' }, a.away ?? 'Not set: syncs only at home')));
 }
+/**
+ * A choice in a dialog: resolves to the picked option's value, or null if cancelled.
+ * options: [{ value, label, info, danger }]
+ */
+function choose(title, text, options) {
+  return new Promise((resolve) => {
+    let picked = null;
+    const dlg = h('dialog', { 'aria-labelledby': 'choose-title' });
+    dlg.append(h('div', { class: 'choose' },
+      h('h2', { id: 'choose-title' }, title),
+      text ? h('p', {}, text) : null,
+      options.map((o) => h('div', { class: 'choose-option' },
+        h('button', { class: `btn ${o.danger ? 'btn-danger' : 'btn-primary'}`, onclick: () => { picked = o.value; dlg.close(); } }, o.label),
+        o.info ? h('p', { class: 'muted' }, o.info) : null)),
+      h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Cancel'))));
+    document.body.append(dlg);
+    dlg.addEventListener('close', () => { dlg.remove(); resolve(picked); });
+    dlg.showModal();
+  });
+}
+const dateOf = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const daysTo = (t) => Math.max(0, Math.ceil((t - Date.now()) / 86400_000));
+
+/** Taking someone off the server: keep their data, or have it deleted in 30 days (with a last warning). */
+async function removePerson(p) {
+  const how = await choose(`Remove ${p.name}?`,
+    `${p.name} comes off the server: their devices stop syncing and they can't sign in. They go to the recycle bin (on this page), where you can download their data or bring them back.`, [
+      { value: 'keep', label: 'Remove, keep their data', info: 'What they own stays on the server, and what they shared stays shared, until you delete it from the recycle bin.' },
+      { value: 'delete', label: 'Remove and delete their data', danger: true, info: 'Everything they own is deleted from the server and from everyone\'s phones in 30 days (their own phones keep their copy).' },
+    ]);
+  if (!how) return;
+  if (how === 'delete' && !confirm(`Are you sure? ${p.name}'s data will be deleted in 30 days. Until then it's in the recycle bin, where you can download it, keep it after all, or delete it sooner.`)) return;
+  await act(() => api('DELETE', `/api/v1/web/people/${p.id}?data=${how}`));
+}
+
+/** The recycle bin: people who left or were removed, and their data. */
+function recycleBin(removed) {
+  if (!removed?.length) return null;
+  return card('Recycle bin', h('div', {}, removed.map((p) => h('div', { class: 'item' },
+    h('span', { class: 'ico', 'aria-hidden': 'true' }, icon(I.user, { size: 20 })),
+    h('div', { class: 'grow' }, h('span', { class: 'name' }, p.name),
+      h('span', { class: 'muted' }, [`Off the server ${ago(p.gone)}`, `${p.records} thing${p.records === 1 ? '' : 's'}`,
+        p.deleteAt ? `deleted on ${dateOf(p.deleteAt)} (in ${daysTo(p.deleteAt)} day${daysTo(p.deleteAt) === 1 ? '' : 's'})` : 'data kept'].join(' · '))),
+    h('div', { class: 'actions' },
+      h('a', { class: 'btn btn-small', href: `#download?person=${encodeURIComponent(p.id)}` }, icon(I.down, { size: 16 }), 'Download', h('span', { class: 'sr' }, ` ${p.name}'s data`)),
+      h('button', { class: 'btn btn-small', onclick: async () => {
+        if (!confirm(`Bring ${p.name} back? Their data is kept, and you'll get a QR code to put them back on a device.`)) return;
+        await act(() => api('POST', `/api/v1/web/people/${p.id}/back`));
+        await addPhone(p.id);
+      } }, 'Bring back', h('span', { class: 'sr' }, ` ${p.name}`)),
+      p.deleteAt
+        ? h('button', { class: 'btn btn-small', onclick: () => act(() => api('POST', `/api/v1/web/people/${p.id}/keep`)) }, 'Keep their data', h('span', { class: 'sr' }, ` (${p.name})`))
+        : h('button', { class: 'btn btn-small', onclick: async () => {
+          if (!confirm(`Delete ${p.name}'s data in 30 days?`)) return;
+          await act(() => api('POST', `/api/v1/web/people/${p.id}/delete-later`));
+        } }, 'Delete in 30 days', h('span', { class: 'sr' }, ` (${p.name})`)),
+      h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
+        if (!confirm(`Delete ${p.name} and everything they own for good, now? This can't be undone. Download their data first if you want it.`)) return;
+        await act(() => api('DELETE', `/api/v1/web/people/${p.id}?now=1`));
+      } }, 'Delete now', h('span', { class: 'sr' }, ` ${p.name}`)))))),
+  { right: h('span', { class: 'muted' }, 'Deleted for good after 30 days, or when you delete it') });
+}
+
 async function addPhone(personId) {
   const dlg = h('dialog', { 'aria-labelledby': 'qr-title' });
   const body = h('div', { class: 'qr-wrap' }, h('h2', { id: 'qr-title' }, 'Add a device'));
@@ -392,7 +455,7 @@ function overviewTab() {
 
 async function usersTab() {
   const o = state.overview;
-  const { users } = await api('GET', '/api/v1/web/users');
+  const { users, removed } = await api('GET', '/api/v1/web/users');
   const blocks = users.map((p) => {
     const you = p.id === o.me?.id;
     const acts = h('div', { class: 'actions' },
@@ -410,10 +473,7 @@ async function usersTab() {
         if (pass) await act(() => api('PATCH', `/api/v1/web/people/${p.id}`, { passphrase: pass }));
       } }, 'Set passphrase', h('span', { class: 'sr' }, ` for ${p.name}`)) : null,
       h('a', { class: 'btn btn-small', href: `#download?person=${encodeURIComponent(p.id)}` }, icon(I.down, { size: 16 }), 'Download their data', h('span', { class: 'sr' }, ` (${p.name})`)),
-      !you ? h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
-        if (!confirm(`Take ${p.name} off the server? Their devices stop syncing, and everything they own goes from the server and from other phones (their own phones keep their copy). The household's things stay. Download their data first if you want it.`)) return;
-        await act(() => api('DELETE', `/api/v1/web/people/${p.id}`));
-      } }, 'Remove', h('span', { class: 'sr' }, ` ${p.name}`)) : null);
+      !you ? h('button', { class: 'btn btn-small btn-danger', onclick: () => removePerson(p) }, 'Remove', h('span', { class: 'sr' }, ` ${p.name}`)) : null);
     const facts = [p.admin ? 'Admin' : 'Member', p.admin && !p.hasPassphrase ? 'signs in with their phone' : null,
       p.homeAssistant == null ? null : p.homeAssistant ? 'Home Assistant: yes' : 'Home Assistant: no', `on the server since ${ago(p.added)}`].filter(Boolean).join(' · ');
     return h('section', { class: 'card' },
@@ -432,6 +492,7 @@ async function usersTab() {
       } }, icon(I.user, { size: 18 }), 'Add a person'),
       h('button', { class: 'btn btn-primary', onclick: () => addPhone() }, icon(I.plus, { size: 18 }), 'Add a device')),
     ...blocks,
+    recycleBin(removed),
   ];
 }
 
@@ -566,7 +627,7 @@ async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) 
 function downloadTab() {
   const o = state.overview;
   const want = new URLSearchParams(location.hash.split('?')[1] ?? '').get('person');
-  const who = h('select', { id: 'dl-who' }, h('option', { value: '*' }, 'Everyone'), o.people.map((p) => h('option', { value: p.id, selected: p.id === want ? true : null }, p.name)));
+  const who = h('select', { id: 'dl-who' }, h('option', { value: '*' }, 'Everyone'), [...o.people, ...(o.removed ?? [])].map((p) => h('option', { value: p.id, selected: p.id === want ? true : null }, p.gone ? `${p.name} (recycle bin)` : p.name)));
   const buttons = Object.entries(o.collections).map(([coll, name]) => h('button', { class: 'btn', onclick: () => {
     const q = who.value === '*' ? '' : `?person=${encodeURIComponent(who.value)}`;
     location.href = `/api/v1/web/download/${coll}${q}`;

@@ -90,7 +90,9 @@ class MainActivity : ConnectBaseActivity() {
     private fun check() {
         if (!Api.client(this).isJoined || checking) return
         checking = true
-        Api.call(this, "GET", "/api/v1/hello?app=connect&version=${BuildConfig.VERSION_NAME}") { out, p ->
+        // with this phone's group, so the server shows this app on the same device as the phone's other Plenty apps
+        val group = family.plenty.connect.Connect.group(this)?.let { "&group=$it" } ?: ""
+        Api.call(this, "GET", "/api/v1/hello?app=connect&version=${BuildConfig.VERSION_NAME}$group") { out, p ->
             checking = false
             if (out != null) hello = out
             problem = p

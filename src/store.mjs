@@ -220,6 +220,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
   if (!hasColumn('sessions', 'person')) db.exec('ALTER TABLE sessions ADD COLUMN person TEXT');
   // 0.6: a phone's apps are grouped as one device (the same Android ID, hashed with this server's id)
   if (!hasColumn('devices', 'grp')) db.exec('ALTER TABLE devices ADD COLUMN grp TEXT');
+  // 0.9.1: someone who left and asked for their data to go: when it's deleted (30 days later, or sooner by an admin)
+  if (!hasColumn('people', 'leave_at')) db.exec('ALTER TABLE people ADD COLUMN leave_at INTEGER');
+  // 0.9.1: someone who left, or was removed by an admin, with their data kept (or waiting to be deleted)
+  if (!hasColumn('people', 'gone')) db.exec('ALTER TABLE people ADD COLUMN gone INTEGER');
 
   const meta = {
     get(k, d = null) {
@@ -309,10 +313,10 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
 
     // ---- people ----
     people() {
-      return db.prepare('SELECT id, name, admin, added, pass IS NOT NULL AS hasPass FROM people ORDER BY added').all();
+      return db.prepare('SELECT id, name, admin, added, pass IS NOT NULL AS hasPass, leave_at AS leaveAt, gone FROM people ORDER BY added').all();
     },
     person(id) {
-      return db.prepare('SELECT id, name, admin, added, pass IS NOT NULL AS hasPass FROM people WHERE id = ?').get(id) ?? null;
+      return db.prepare('SELECT id, name, admin, added, pass IS NOT NULL AS hasPass, leave_at AS leaveAt, gone FROM people WHERE id = ?').get(id) ?? null;
     },
     /** For signing in: the person with this name (any case), with their passphrase hash. */
     personByName(name) {
@@ -336,6 +340,33 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const id = newId('per', 6);
       db.prepare('INSERT INTO people (id, name, admin, added) VALUES (?, ?, ?, ?)').run(id, name, admin ? 1 : 0, now());
       return S.person(id);
+    },
+    /** Their data is deleted at [at] (null: kept). */
+    setLeaving(id, at) {
+      db.prepare('UPDATE people SET leave_at = ? WHERE id = ?').run(at ?? null, id);
+    },
+    /**
+     * Someone left the server, or an admin removed them: off every phone, signed out, no admin, no passphrase, no
+     * join codes. Their data stays (things they shared stay shared) until [deleteAt], or for good if that's null.
+     */
+    setGone(id, deleteAt = null) {
+      for (const d of db.prepare('SELECT id FROM devices WHERE person = ? AND removed IS NULL').all(id)) S.removeDevice(d.id);
+      db.prepare('UPDATE people SET gone = ?, leave_at = ?, admin = 0, pass = NULL WHERE id = ?').run(now(), deleteAt ?? null, id);
+      db.prepare('DELETE FROM invites WHERE person = ?').run(id);
+      S.dropSessionsOf(id);
+    },
+    /** How many things someone owns on the server (not deleted). */
+    ownedCount(id) {
+      return db.prepare('SELECT COUNT(*) AS n FROM records WHERE owner = ? AND deleted = 0').get(id).n;
+    },
+    /** Back from the recycle bin: on the server again (with a new QR code), their data kept. */
+    bringBack(id) {
+      db.prepare('UPDATE people SET gone = NULL, leave_at = NULL WHERE id = ?').run(id);
+    },
+    /** Deletes everyone whose 30 days are up (see setLeaving). Returns who went. */
+    purgeLeavers() {
+      const due = db.prepare('SELECT id FROM people WHERE leave_at IS NOT NULL AND leave_at <= ?').all(now()).map((p) => p.id);
+      return due.map((id) => ({ person: id, ...S.removePerson(id) }));
     },
     renamePerson(id, name) {
       db.prepare('UPDATE people SET name = ? WHERE id = ?').run(name, id);
@@ -377,6 +408,20 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
       const named = grp ? db.prepare('SELECT name FROM devices WHERE grp = ? AND person = ? AND id != ? AND removed IS NULL ORDER BY added LIMIT 1').get(grp, person, id) : null;
       if (named) db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(named.name, id);
       return S.device(id);
+    },
+    /**
+     * An app joining again on a phone it was on before (it was removed, or left): its old record comes back with the
+     * new key, so what it already put on the server is still its own (no copies). The old key stays shut out.
+     */
+    reviveDevice({ person, app, grp, pub }) {
+      if (!grp || !app) return null;
+      const old = db.prepare('SELECT id FROM devices WHERE grp = ? AND person = ? AND app = ? AND removed IS NOT NULL ORDER BY removed DESC LIMIT 1').get(grp, person, app);
+      if (!old) return null;
+      db.prepare('UPDATE devices SET pub = ?, removed = NULL, added = ? WHERE id = ?').run(pub, now(), old.id);
+      // the phone's name: the one its other apps have now, if any
+      const named = db.prepare('SELECT name FROM devices WHERE grp = ? AND person = ? AND id != ? AND removed IS NULL ORDER BY added LIMIT 1').get(grp, person, old.id);
+      if (named) db.prepare('UPDATE devices SET name = ? WHERE id = ?').run(named.name, old.id);
+      return S.device(old.id);
     },
     touchDevice(id, { ip, app, version, synced, grp } = {}) {
       const d = S.device(id);

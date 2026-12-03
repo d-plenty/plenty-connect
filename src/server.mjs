@@ -73,6 +73,11 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
       await ha.cycle();
       await links.tick();
       backups.tick();
+      // people in the recycle bin whose 30 days are up: their data goes for good
+      for (const p of S.purgeLeavers()) {
+        S.note('person-deleted', { ...p, by: 'after 30 days' });
+        log(`plenty-connect: deleted a removed person's data after 30 days (${p.records} things)`);
+      }
     } catch (e) {
       log('plenty-connect: background work failed', e);
     } finally {
