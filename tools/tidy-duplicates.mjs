@@ -84,6 +84,15 @@ for (const [k, g] of groups) {
   }
 }
 
+if (apply && plan.length) {
+  S.tx(() => {
+    for (const { x } of plan) {
+      S.putRecord({ coll: x.rec.coll, id: x.rec.id, owner: x.rec.owner, share: x.rec.share, deleted: true, data: null, by: x.rec.by, keep: true });
+    }
+  });
+  S.note?.('tidied-duplicates', { removed: plan.length });
+}
+
 const tally = {};
 for (const { who, x } of plan) tally[`${who} | ${x.rec.coll}`] = (tally[`${who} | ${x.rec.coll}`] ?? 0) + 1;
 console.log(`# Exact copies from old installs: ${plan.length} ${apply ? 'REMOVED (copies kept 30 days)' : 'would be removed (nothing changed: run with apply)'}`);
@@ -92,14 +101,6 @@ for (const { who, x } of plan.slice(0, 400)) console.log(`  - ${who} | ${x.rec.c
 console.log(`\n# Kept (${skipped.length})`);
 for (const s of skipped.slice(0, 100)) console.log(`- ${s}`);
 
-if (apply && plan.length) {
-  S.tx(() => {
-    for (const { x } of plan) {
-      S.putRecord({ coll: x.rec.coll, id: x.rec.id, owner: x.rec.owner, share: x.rec.share, deleted: true, data: null, by: x.rec.by, keep: true });
-    }
-  });
-  S.note?.('tidied-duplicates', { removed: plan.length });
-  console.log(`\nDone: ${plan.length} removed. Phones see them go at their next sync.`);
-}
+if (apply && plan.length) console.log(`\nDone: ${plan.length} removed. Phones see them go at their next sync.`);
 ro.close();
 S.close();
