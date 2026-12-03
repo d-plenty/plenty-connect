@@ -1,4 +1,4 @@
-# Household check: family.plenty.connect.debug
+# Household check: org.plentysoftware.connect.debug
 
 ## Problems
 
@@ -73,65 +73,25 @@ Settings > Run the server > Users, 2
 
 - Settings > Run the server > Users, 2: opened a new screen or dialog
 
-![Settings > Run the server > Devices, 2](shots/021-settings-run-the-server-devices-2.png)  
-Settings > Run the server > Devices, 2
+![Settings > Calendars](shots/021-settings-calendars.png)  
+Settings > Calendars
 
-- Settings > Run the server > Devices, 2: opened a new screen or dialog
+- Settings > Calendars: opened a new screen or dialog
 
-![Settings > Run the server > Add a device](shots/022-settings-run-the-server-add-a-device.png)  
-Settings > Run the server > Add a device
+![Settings > Notes](shots/022-settings-notes.png)  
+Settings > Notes
 
-- Settings > Run the server > Add a device: opened a new screen or dialog
+- Settings > Notes: opened a new screen or dialog
 
-![Settings > Run the server > About Add a device](shots/023-settings-run-the-server-about-add-a-device.png)  
-Settings > Run the server > About Add a device
-
-- Settings > Run the server > About Add a device: opened a new screen or dialog
-
-![Settings > Run the server > Calendars](shots/024-settings-run-the-server-calendars.png)  
-Settings > Run the server > Calendars
-
-- Settings > Run the server > Calendars: opened a new screen or dialog
-
-![Settings > Run the server > Notes](shots/025-settings-run-the-server-notes.png)  
-Settings > Run the server > Notes
-
-- Settings > Run the server > Notes: opened a new screen or dialog
-
-![Settings > Run the server > To-do lists](shots/026-settings-run-the-server-to-do-lists.png)  
-Settings > Run the server > To-do lists
-
-- Settings > Run the server > To-do lists: opened a new screen or dialog
-
-![Settings > Run the server > Family contacts](shots/027-settings-run-the-server-family-contacts.png)  
-Settings > Run the server > Family contacts
-
-- Settings > Run the server > Family contacts: opened a new screen or dialog
-
-![Settings > Run the server > Home Assistant](shots/028-settings-run-the-server-home-assistant.png)  
-Settings > Run the server > Home Assistant
-
-- Settings > Run the server > Home Assistant: opened a new screen or dialog
-
-![Settings > To-do lists](shots/029-settings-to-do-lists.png)  
+![Settings > To-do lists](shots/023-settings-to-do-lists.png)  
 Settings > To-do lists
 
 - Settings > To-do lists: opened a new screen or dialog
 
-![Settings > Family contacts](shots/030-settings-family-contacts.png)  
+![Settings > Family contacts](shots/024-settings-family-contacts.png)  
 Settings > Family contacts
 
 - Settings > Family contacts: opened a new screen or dialog
-
-![Settings > Home Assistant](shots/031-settings-home-assistant.png)  
-Settings > Home Assistant
-
-- Settings > Home Assistant: opened a new screen or dialog
-
-![Settings > Calendar links](shots/032-settings-calendar-links.png)  
-Settings > Calendar links
-
-- Settings > Calendar links: opened a new screen or dialog
 # The test household
 
 - Declan (admin): the app on the emulator joins as him.
@@ -143,5 +103,5 @@ Settings > Calendar links
 ## Server log
 ```
 plenty-connect: not set up yet. Open the web page and use this setup code: TEST-HOUS-EHLD
-Plenty Connect 0.9.7 on port 8787, data in /tmp/household-DCKvRY
+Plenty Connect 0.10.0 on port 8787, data in /tmp/household-OFJVrA
 ```
