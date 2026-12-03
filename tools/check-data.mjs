@@ -58,7 +58,7 @@ const p = (s = '') => out.push(s);
 p(`# Plenty Connect data check (read only), last ${days} days, ${when(Date.now())}`);
 p(`records ${db.prepare('SELECT COUNT(*) n FROM records WHERE deleted = 0').get().n}, kept copies ${db.prepare('SELECT COUNT(*) n FROM versions').get().n}, devices columns: ${cols.includes('install') ? '0.11' : 'pre-0.11'}`);
 
-p('\n## 1. Phone apps on the server');
+p('\n## 1. Phone apps on the server (newest last)');
 for (const d of devices) {
   p(`- ${who(d.person)} | ${d.app ?? '?'} ${d.version ?? ''} | ${d.name} | ${d.id.slice(0, 12)} | joined ${when(d.added)} | seen ${when(d.seen ?? d.synced)}` +
     `${d.removed ? ` | OFF ${when(d.removed)}` : ''}${d.replaced_by ? ` | replaced by ${d.replaced_by.slice(0, 12)}` : ''}${d.install ? ' | install known' : ''}`);
@@ -76,24 +76,39 @@ for (const r of owned) {
 for (const [k, v] of Object.entries(tally)) p(`- ${k}: ${Object.entries(v).map(([l, n]) => `${n} from ${l}`).join('; ')}`);
 
 p(`\n## 3. Copies replaced since ${when(since)} (old copy kept)`);
+// the same thing sent again (a reinstall sending everything once more) is only counted; one thing written over a
+// different thing is listed, with its old and new name
 const vers = db.prepare('SELECT coll, id, rev, saved, by, data FROM versions WHERE saved >= ? ORDER BY saved').all(since);
+const same = {};
 let n3 = 0;
 for (const v of vers) {
   const old = unseal(v.data, `${v.coll}/${v.id}`);
   const cur = db.prepare('SELECT * FROM records WHERE coll = ? AND id = ?').get(v.coll, v.id);
   const now = cur && !cur.deleted ? unseal(cur.data, `${v.coll}/${v.id}`) : null;
-  const changedThing = nameOf(old) !== nameOf(now);
-  if (v.coll === 'notes' && !changedThing) continue; // an ordinary edit of a note
+  if (nameOf(old) === nameOf(now)) {
+    const k = `${v.coll} from ${label(v.id)}`;
+    same[k] = (same[k] ?? 0) + 1;
+    continue;
+  }
   n3++;
-  p(`- ${when(v.saved)} | ${who(cur?.owner)} | ${v.coll} ${v.id} | ${label(v.id)} | WAS "${nameOf(old)}" -> NOW ${cur?.deleted ? 'deleted' : `"${nameOf(now)}"`}` +
-    ` | by ${cur ? label(`${String(cur.by ?? '').slice(0, 12)}.`) : '?'} | rev ${v.rev}${changedThing ? ' | DIFFERENT THING' : ''}`);
+  p(`- DIFFERENT THING ${when(v.saved)} | ${who(cur?.owner)} | ${v.coll} ${v.id} | ${label(v.id)} | WAS "${nameOf(old)}" -> NOW ${cur?.deleted ? 'deleted' : `"${nameOf(now)}"`} | rev ${v.rev}`);
 }
-if (!n3) p('- none');
+if (!n3) p('- nothing was written over by a different thing');
+for (const [k, n] of Object.entries(same)) p(`- same thing sent again: ${n} ${k}`);
 
 p(`\n## 4. Deleted since ${when(since)}`);
+// calendar links' events come and go each refresh: counted, not listed
 const dels = db.prepare('SELECT coll, id, owner, by, updated FROM records WHERE deleted = 1 AND updated >= ? ORDER BY updated').all(since);
 const kept = db.prepare('SELECT COUNT(*) n FROM versions WHERE coll = ? AND id = ?');
-for (const d of dels) p(`- ${when(d.updated)} | ${who(d.owner)} | ${d.coll} ${d.id} | ${label(d.id)} | by ${label(`${String(d.by ?? '').slice(0, 12)}.`)} | copy kept: ${kept.get(d.coll, d.id).n ? 'yes' : 'NO'}`);
-if (!dels.length) p('- none');
+let links = 0;
+for (const d of dels) {
+  if (d.id.startsWith('link_')) {
+    links++;
+    continue;
+  }
+  p(`- ${when(d.updated)} | ${who(d.owner)} | ${d.coll} ${d.id} | ${label(d.id)} | by ${label(`${String(d.by ?? '').slice(0, 12)}.`)} | copy kept: ${kept.get(d.coll, d.id).n ? 'yes' : 'NO'}`);
+}
+if (links) p(`- and ${links} calendar link events (they're fetched again from the link)`);
+if (dels.length === links) p('- nothing else');
 
 console.log(out.join('\n'));
