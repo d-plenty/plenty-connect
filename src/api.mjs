@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.10.0';
+export const VERSION = '0.11.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -1070,10 +1070,18 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     // a text is listed by who it's with (never what it says)
     const label = (d) => (nameText(d.name) || String(d.title ?? d.path ?? d.list ?? d.number ?? '') ||
       (Array.isArray(d.addresses) ? d.addresses.filter((a) => typeof a === 'string').join(', ') : '')).slice(0, 120);
+    // which phone sent it (records a phone sends are named "<its device id, 12 characters>.<its own id>"), so two
+    // things with one name (a "Local calendar" on each phone, or an old install's that hasn't come back yet) can be told apart
+    const phones = new Map(S.devices({ all: true }).map((d) => [prefixOf(d.id), d]));
+    const phoneOf = (id) => (id[12] === '.' ? phones.get(id.slice(0, 13)) : null);
     const items = S.allVisible('*', coll).map((r) => {
       const s = parseShare(r.share);
+      const ph = phoneOf(r.id);
       return {
         id: r.id,
+        phone: ph ? ph.name : null,
+        // from an install that was replaced (reinstalled, the new app ID) or a phone that's off the server
+        phoneGone: ph ? (ph.replaced_by ? 'replaced' : ph.removed ? 'removed' : null) : null,
         label: label(r.data),
         group: String(r.data.list ?? r.data.calendar ?? (r.data.path ? String(r.data.path).split('/').slice(0, -1).join('/') : '') ?? '').slice(0, 120),
         color: typeof r.data.color === 'string' && /^#[0-9a-f]{6}$/i.test(r.data.color) ? r.data.color : null,
