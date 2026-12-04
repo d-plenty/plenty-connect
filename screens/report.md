@@ -3,6 +3,8 @@
 ## Problems
 
 None found.
+Screen: normal, 1080x2400
+
 
 ## light
 
@@ -22,107 +24,94 @@ light: first open 4
 ![light: first open 5](shots/005-light-first-open-5.png)  
 light: first open 5
 
-![light: main screen](shots/006-light-main-screen.png)  
+![light: first open 6](shots/006-light-first-open-6.png)  
+light: first open 6
+
+![light: first open 7](shots/007-light-first-open-7.png)  
+light: first open 7
+
+![light: first open 8](shots/008-light-first-open-8.png)  
+light: first open 8
+
+![light: main screen](shots/009-light-main-screen.png)  
 light: main screen
 
-![light: settings](shots/007-light-settings.png)  
+![light: settings](shots/010-light-settings.png)  
 light: settings
 
-![Settings > Make it yours](shots/008-settings-make-it-yours.png)  
+![Settings > Make it yours](shots/011-settings-make-it-yours.png)  
 Settings > Make it yours
 
 - Settings > Make it yours: opened a new screen or dialog
 
-![Settings > Accessibility](shots/009-settings-accessibility.png)  
+![Settings > Accessibility](shots/012-settings-accessibility.png)  
 Settings > Accessibility
 
 - Settings > Accessibility: opened a new screen or dialog
 
-![Settings > Language and region](shots/010-settings-language-and-region.png)  
+![Settings > Language and region](shots/013-settings-language-and-region.png)  
 Settings > Language and region
 
 - Settings > Language and region: opened a new screen or dialog
 
-![Settings > Plenty Connect](shots/011-settings-plenty-connect.png)  
+
+## dark (true black)
+
+
+![dark (true black): first open 1](shots/014-dark-true-black-first-open-1.png)  
+dark (true black): first open 1
+
+![dark (true black): first open 2](shots/015-dark-true-black-first-open-2.png)  
+dark (true black): first open 2
+
+![dark (true black): first open 3](shots/016-dark-true-black-first-open-3.png)  
+dark (true black): first open 3
+
+![dark (true black): first open 4](shots/017-dark-true-black-first-open-4.png)  
+dark (true black): first open 4
+
+![dark (true black): first open 5](shots/018-dark-true-black-first-open-5.png)  
+dark (true black): first open 5
+
+![dark (true black): main screen](shots/019-dark-true-black-main-screen.png)  
+dark (true black): main screen
+
+![dark (true black): settings](shots/020-dark-true-black-settings.png)  
+dark (true black): settings
+
+![Settings > Make it yours](shots/021-settings-make-it-yours.png)  
+Settings > Make it yours
+
+- Settings > Make it yours: opened a new screen or dialog
+
+![Settings > Accessibility](shots/022-settings-accessibility.png)  
+Settings > Accessibility
+
+- Settings > Accessibility: opened a new screen or dialog
+
+![Settings > Language and region](shots/023-settings-language-and-region.png)  
+Settings > Language and region
+
+- Settings > Language and region: opened a new screen or dialog
+
+![Settings > Plenty Connect](shots/024-settings-plenty-connect.png)  
 Settings > Plenty Connect
 
 - Settings > Plenty Connect: opened a new screen or dialog
 
-![Settings > Privacy and security](shots/012-settings-privacy-and-security.png)  
+![Settings > Privacy and security](shots/025-settings-privacy-and-security.png)  
 Settings > Privacy and security
 
 - Settings > Privacy and security: opened a new screen or dialog
 
-![Settings > Advanced](shots/013-settings-advanced.png)  
+![Settings > Advanced](shots/026-settings-advanced.png)  
 Settings > Advanced
 
 - Settings > Advanced: opened a new screen or dialog
 
 - Settings > Help: opened another app (com.android.chrome)
 
-![Settings > About](shots/014-settings-about.png)  
-Settings > About
-
-- Settings > About: opened a new screen or dialog
-
-
-## dark
-
-
-![dark: first open 1](shots/015-dark-first-open-1.png)  
-dark: first open 1
-
-![dark: first open 2](shots/016-dark-first-open-2.png)  
-dark: first open 2
-
-![dark: first open 3](shots/017-dark-first-open-3.png)  
-dark: first open 3
-
-![dark: first open 4](shots/018-dark-first-open-4.png)  
-dark: first open 4
-
-![dark: first open 5](shots/019-dark-first-open-5.png)  
-dark: first open 5
-
-![dark: main screen](shots/020-dark-main-screen.png)  
-dark: main screen
-
-![dark: settings](shots/021-dark-settings.png)  
-dark: settings
-
-![Settings > Make it yours](shots/022-settings-make-it-yours.png)  
-Settings > Make it yours
-
-- Settings > Make it yours: opened a new screen or dialog
-
-![Settings > Accessibility](shots/023-settings-accessibility.png)  
-Settings > Accessibility
-
-- Settings > Accessibility: opened a new screen or dialog
-
-![Settings > Language and region](shots/024-settings-language-and-region.png)  
-Settings > Language and region
-
-- Settings > Language and region: opened a new screen or dialog
-
-![Settings > Plenty Connect](shots/025-settings-plenty-connect.png)  
-Settings > Plenty Connect
-
-- Settings > Plenty Connect: opened a new screen or dialog
-
-![Settings > Privacy and security](shots/026-settings-privacy-and-security.png)  
-Settings > Privacy and security
-
-- Settings > Privacy and security: opened a new screen or dialog
-
-![Settings > Advanced](shots/027-settings-advanced.png)  
-Settings > Advanced
-
-- Settings > Advanced: opened a new screen or dialog
-
-- Settings > Help: opened another app (com.android.chrome)
-
-![Settings > About](shots/028-settings-about.png)  
+![Settings > About](shots/027-settings-about.png)  
 Settings > About
 
 - Settings > About: opened a new screen or dialog
@@ -131,5 +120,5 @@ Settings > About
 ## The icon on the home screen
 
 
-![app drawer](shots/029-app-drawer.png)  
+![app drawer](shots/028-app-drawer.png)  
 app drawer
