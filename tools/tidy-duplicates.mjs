@@ -4,6 +4,7 @@
 //   docker exec -i <container> node --no-warnings --input-type=module - < tidy-duplicates.mjs          (lists only)
 //   docker exec -i <container> node --no-warnings --input-type=module - apply < tidy-duplicates.mjs    (removes)
 //
+// Plenty Clock's timers and cities (random ids, not a device's) are matched by what they are: see below.
 // A record goes only when ALL of these hold:
 //   - it was sent by an install that's off the server (replaced, left or removed),
 //   - its owner has a record in the same collection, from an install that's still on the server, with exactly the
@@ -37,7 +38,8 @@ const canon = (v) => {
   if (v && typeof v === 'object') return `{${Object.keys(v).filter((k) => !VOLATILE.has(k)).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
   return JSON.stringify(v);
 };
-const nameOf = (d) => String(d?.name?.display ?? d?.name ?? d?.title ?? d?.label ?? d?.path ?? '?').slice(0, 50);
+const nameOf = (d) => String(d?.name?.display || d?.name || d?.title || d?.label || d?.path ||
+  (d?.kind === 'timer' ? `${d.seconds} second timer` : d?.kind === 'city' ? `${d.zone} clock` : '') || '?').slice(0, 50);
 
 const devices = S.devices({ all: true });
 const byPrefix = new Map(devices.map((d) => [prefixOf(d.id), d]));
@@ -93,9 +95,31 @@ if (apply && plan.length) {
   S.note?.('tidied-duplicates', { removed: plan.length });
 }
 
+// Plenty Clock names its things with random ids (not the device's), so its doubles are found by what they are:
+// timers with the same length and label, and world clock cities with the same time zone, for each owner. The
+// oldest of each stays. Alarms are left alone: two the same can be on purpose.
+{
+  const clock = ro.prepare("SELECT id, owner, rev FROM records WHERE coll = 'alarms' AND deleted = 0 AND owner != 'household' ORDER BY rev").all();
+  const firstOf = new Map();
+  for (const r of clock) {
+    const rec = S.getRecord('alarms', r.id);
+    if (!rec || rec.deleted) continue;
+    const d = S.readData(rec);
+    let key = null;
+    if (d?.kind === 'timer') key = `${r.owner}|timer|${Number(d.seconds)}|${String(d.label ?? '').trim().toLowerCase()}`;
+    else if (d?.kind === 'city' && d.zone) key = `${r.owner}|city|${d.zone}`;
+    if (!key) continue;
+    if (!firstOf.has(key)) {
+      firstOf.set(key, r.id);
+      continue;
+    }
+    plan.push({ who: people.get(r.owner) ?? r.owner, x: { rec, data: d } });
+  }
+}
+
 const tally = {};
 for (const { who, x } of plan) tally[`${who} | ${x.rec.coll}`] = (tally[`${who} | ${x.rec.coll}`] ?? 0) + 1;
-console.log(`# Exact copies from old installs: ${plan.length} ${apply ? 'REMOVED (copies kept 30 days)' : 'would be removed (nothing changed: run with apply)'}`);
+console.log(`# Copies to tidy away (old installs' exact copies, Clock's doubled timers and cities): ${plan.length} ${apply ? 'REMOVED (copies kept 30 days)' : 'would be removed (nothing changed: run with apply)'}`);
 for (const [k, n] of Object.entries(tally)) console.log(`- ${k}: ${n}`);
 for (const { who, x } of plan.slice(0, 400)) console.log(`  - ${who} | ${x.rec.coll} | "${nameOf(x.data)}" | ${x.rec.id}`);
 console.log(`\n# Kept (${skipped.length})`);

@@ -874,6 +874,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     if (query.get('now') === '1') {
       if (!p.gone) throw new HttpError(409, 'not-removed', 'Remove them first; then they can be deleted for good from the recycle bin.');
       const did = S.removePerson(p.id);
+      music?.forgetPerson?.(p.id);
       S.note('person-deleted', { person: p.id, by: me.id, ...did });
       return { ok: true, ...did };
     }
@@ -941,6 +942,8 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   on('GET', '/api/v1/music/requests', 'phone', ({ dev }) => music.myRequests(dev.person));
   on('POST', '/api/v1/music/links', 'phone', ({ body }) => music.links(body));
   on('POST', '/api/v1/music/finds', 'phone', ({ body, dev }) => music.addFind(dev.person, body));
+  on('GET', '/api/v1/music/finds', 'phone', ({ dev }) => music.myFinds(dev.person));
+  on('POST', '/api/v1/music/finds/remove', 'phone', ({ body, dev }) => music.removeFinds(dev.person, body));
   on('POST', '/api/v1/ha/calendar', 'phone', ({ body, dev }) => ha.editCalendarEvent({ op: String(body.op ?? ''), calendar: String(body.calendar ?? ''), id: body.id, event: body.event, person: dev.person }));
   on('POST', '/api/v1/links/refresh', 'phone', async ({ dev, body }) => {
     const row = S.getRecord('calendars', String(body.calendar ?? ''));
@@ -1235,10 +1238,12 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
 
   /** Download one kind of data: everything on the server, or one person's. */
   const download = (coll, person, password, me) => {
-    if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
+    if (!isCollection(coll) && coll !== 'music') throw new HttpError(404, 'not-found', 'There is no data of that kind.');
     if (person !== '*' && !S.person(person)) throw new HttpError(404, 'not-found', "That person isn't on this server.");
-    const rows = S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person);
-    const out = toDownload(coll, rows, (h) => S.getFile(h));
+    // Music keeps song finds and requests on the server, not as records
+    const out = coll === 'music'
+      ? { bytes: Buffer.from(JSON.stringify(music?.personData?.(person) ?? {}, null, 2)), type: 'application/json', ext: 'json' }
+      : toDownload(coll, S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person), (h) => S.getFile(h));
     const name = `plenty-${coll}-${new Date(now()).toISOString().slice(0, 10)}.${out.ext}`;
     S.note('downloaded', { coll, person, by: me?.id ?? null, password: !!password });
     if (!password) return { $file: out.bytes, type: out.type, name };

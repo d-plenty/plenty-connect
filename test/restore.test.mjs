@@ -41,6 +41,12 @@ function phone() {
     const s = sign('sha256', Buffer.from(signingString(method, path, t, n, bytes)), privateKey).toString('base64url');
     return req(method, path, { raw: bytes.length ? bytes : undefined, headers: { Authorization: `PlentyConnect1 d=${p.id}, t=${t}, n=${n}, s=${s}`, 'Content-Type': 'application/json' } });
   };
+  p.callRaw = (method, path, bytes) => {
+    const t = String(clock);
+    const n = randomBytes(18).toString('base64url');
+    const s = sign('sha256', Buffer.from(signingString(method, path, t, n, bytes)), privateKey).toString('base64url');
+    return req(method, path, { raw: bytes, headers: { Authorization: `PlentyConnect1 d=${p.id}, t=${t}, n=${n}, s=${s}`, 'Content-Type': 'audio/mp4' } });
+  };
   p.pre = () => `${p.id.slice(0, 12)}.`;
   return p;
 }
@@ -311,4 +317,38 @@ test('0.11.1: putting back a list brings back the to-dos that were deleted with 
   const back = (await web('POST', '/api/v1/web/deleted/restore', { c: 'todo', id: `${pre}L` })).json.back;
   assert.deepEqual(back.map((b) => b.id).sort(), [`${pre}1`, `${pre}2`, `${pre}L`].sort());
   assert.deepEqual(live(await pull(ph, 'todo')).filter((c) => c.id.startsWith(pre)).map((c) => c.data.title ?? c.data.name).sort(), ['Hardware', 'Paint', 'Screws']);
+});
+
+test('Music: song finds come back on a new install, can be removed, and go with the person', async () => {
+  const a = await join({ app: 'music', group: 'android-id-music-1' });
+  for (const f of [
+    { title: 'Flame Trees', artist: 'Cold Chisel', at: 1000, by: 'listen', cover: 'https://coverartarchive.org/x.jpg' },
+    { title: 'Khe Sanh', artist: 'Cold Chisel', at: 2000, by: 'listen', cover: 'javascript:alert(1)' },
+  ]) assert.equal((await a.call('POST', '/api/v1/music/finds', f)).status, 200);
+  const b = await join({ app: 'music', group: 'android-id-music-2' });
+  const finds = (await b.call('GET', '/api/v1/music/finds')).json.finds;
+  assert.deepEqual(finds.map((f) => f.title), ['Khe Sanh', 'Flame Trees']);
+  assert.equal(finds.find((f) => f.title === 'Flame Trees').cover, 'https://coverartarchive.org/x.jpg');
+  assert.equal(finds.find((f) => f.title === 'Khe Sanh').cover, '', 'only http and https covers are kept');
+  assert.equal((await b.call('POST', '/api/v1/music/finds/remove', { finds: [{ at: 2000, title: 'Khe Sanh' }] })).json.removed, 1);
+  assert.deepEqual((await a.call('GET', '/api/v1/music/finds')).json.finds.map((f) => f.title), ['Flame Trees']);
+  // someone else's finds are their own
+  const robin = await join({ person: null, name: 'Robin M', app: 'music', group: 'android-id-music-robin' });
+  assert.deepEqual((await robin.call('GET', '/api/v1/music/finds')).json.finds, []);
+  await robin.call('POST', '/api/v1/music/finds', { title: 'Their song', artist: 'Them', at: 5 });
+  // the admin's download has them; deleting Robin for good takes them away
+  const dl = await fetch(`${base}/api/v1/web/download/music?person=${robin.person}`, { headers: { Cookie: cookie, Origin: base } });
+  assert.ok((await dl.text()).includes('Their song'));
+  await web('DELETE', `/api/v1/web/people/${robin.person}`);
+  assert.equal((await web('DELETE', `/api/v1/web/people/${robin.person}?now=1`)).status, 200);
+  const all = await (await fetch(`${base}/api/v1/web/download/music`, { headers: { Cookie: cookie, Origin: base } })).json();
+  assert.ok(!JSON.stringify(all).includes('Their song'));
+});
+
+test('a file over the limit is answered 413 too-big, not a dropped connection', async () => {
+  const ph = await join({ app: 'recorder', group: 'android-id-too-big' });
+  const big = Buffer.alloc(51 * 1024 * 1024, 7);
+  const r = await ph.callRaw('PUT', '/api/v1/files', big);
+  assert.equal(r.status, 413);
+  assert.equal(r.json.error, 'too-big');
 });

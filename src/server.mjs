@@ -80,6 +80,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
       backups.tick();
       // people in the recycle bin whose 30 days are up: their data goes for good
       for (const p of S.purgeLeavers()) {
+        music.forgetPerson(p.person);
         S.note('person-deleted', { ...p, by: 'after 30 days' });
         log(`plenty-connect: deleted a removed person's data after 30 days (${p.records} things)`);
       }
@@ -120,14 +121,28 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
       used = true;
       const chunks = [];
       let size = 0;
+      let over = false;
+      const tooBig = () => {
+        // answered with 413 { error: "too-big" } (not a dropped connection, which a phone reads as "unreachable"):
+        // what's still coming is read and thrown away so the phone gets the answer, up to a point
+        over = true;
+        chunks.length = 0;
+        reject(new HttpError(413, 'too-big', 'That is too big to send in one go.'));
+      };
+      const declared = Number(req.headers['content-length']);
+      if (Number.isFinite(declared) && declared > limit) tooBig();
       req.on('data', (c) => {
         size += c.length;
-        if (size > limit) {
-          reject(new HttpError(413, 'too-big', 'That is too big to send in one go.'));
-          req.destroy();
-        } else chunks.push(c);
+        if (over) {
+          if (size > limit + 64 * 1024 * 1024) req.destroy();
+          return;
+        }
+        if (size > limit) tooBig();
+        else chunks.push(c);
       });
-      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('end', () => {
+        if (!over) resolve(Buffer.concat(chunks));
+      });
       req.on('error', reject);
     });
 
@@ -165,7 +180,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
         return send(res, 200, out ?? { ok: true }, {}, box?.res);
       } catch (e) {
         if (res.headersSent) return res.destroy();
-        if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message }, {}, box?.res);
+        if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message }, e.code === 'too-big' ? { Connection: 'close' } : {}, box?.res);
         log('plenty-connect: error', req.method, url.pathname, e);
         return send(res, 500, { error: 'server', message: 'Something went wrong on the server. Check its log.' }, {}, box?.res);
       }

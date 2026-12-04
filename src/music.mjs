@@ -266,11 +266,60 @@ export function makeMusic(S, { now = () => Date.now(), log = () => {}, fetchFn =
     const m = cfg();
     m.finds = m.finds ?? {};
     const list = m.finds[person] ?? [];
-    const item = { title: String(f.title ?? '').slice(0, 200), artist: String(f.artist ?? '').slice(0, 200), album: String(f.album ?? '').slice(0, 200), year: String(f.year ?? '').slice(0, 10), isrc: String(f.isrc ?? '').slice(0, 20), at: Number(f.at) || now(), by: String(f.by ?? '').slice(0, 20) };
+    const cover = String(f.cover ?? '').trim();
+    const item = {
+      title: String(f.title ?? '').slice(0, 200), artist: String(f.artist ?? '').slice(0, 200), album: String(f.album ?? '').slice(0, 200), year: String(f.year ?? '').slice(0, 10),
+      isrc: String(f.isrc ?? '').slice(0, 20), at: Number(f.at) || now(), by: String(f.by ?? '').slice(0, 20),
+      // the cover's address, when the phone has one: http or https only
+      cover: /^https?:\/\/\S+$/i.test(cover) && cover.length <= 500 ? cover : '',
+    };
     if (!item.title) throw new HttpError(400, 'find', 'A find needs a title.');
     m.finds[person] = [item, ...list.filter((x) => !(x.title === item.title && x.artist === item.artist && Math.abs(x.at - item.at) < 600_000))].slice(0, 500);
     save(m);
     return { ok: true };
+  }
+
+  /** This person's song finds, newest first: back after a reinstall, the new app ID, or on a second phone. */
+  function myFinds(person) {
+    return { finds: (cfg().finds?.[person] ?? []).map((f) => ({ title: f.title, artist: f.artist, album: f.album, year: f.year, isrc: f.isrc, at: f.at, by: f.by, cover: f.cover ?? '' })) };
+  }
+
+  /** Removes this person's finds that match { at, title } (the same find, removed on a phone). */
+  function removeFinds(person, body) {
+    const list = Array.isArray(body?.finds) ? body.finds.slice(0, 500) : null;
+    if (!list) throw new HttpError(400, 'finds', 'Send { finds: [{ at, title }] }.');
+    const m = cfg();
+    const mine = m.finds?.[person] ?? [];
+    const gone = (x) => list.some((r) => Number(r?.at) === x.at && String(r?.title ?? '') === x.title);
+    const left = mine.filter((x) => !gone(x));
+    if (left.length !== mine.length) {
+      m.finds = { ...(m.finds ?? {}), [person]: left };
+      save(m);
+    }
+    return { ok: true, removed: mine.length - left.length };
+  }
+
+  /** Everything Music keeps for a person (or everyone, '*'): their finds and their requests. For downloads. */
+  function personData(person) {
+    const m = cfg();
+    if (person === '*') return { finds: m.finds ?? {}, requests: requests().map(out) };
+    return { finds: m.finds?.[person] ?? [], requests: requests().filter((r) => r.person === person).map(out) };
+  }
+
+  /** A person's finds and requests go with them (they were deleted from the server). */
+  function forgetPerson(person) {
+    const m = cfg();
+    let changed = false;
+    if (m.finds?.[person]) {
+      delete m.finds[person];
+      changed = true;
+    }
+    const left = (m.requests ?? []).filter((r) => r.person !== person);
+    if (left.length !== (m.requests ?? []).length) {
+      m.requests = left;
+      changed = true;
+    }
+    if (changed) save(m);
   }
 
   // ------------------------------------------------------------ what phones and the web page see
@@ -332,5 +381,5 @@ export function makeMusic(S, { now = () => Date.now(), log = () => {}, fetchFn =
     save(m);
   }
 
-  return { phoneConfig, request, myRequests, links, addFind, status, connectLidarr, setMusicAssistant, setOptions, disconnect, decide, findRelease };
+  return { phoneConfig, request, myRequests, links, addFind, myFinds, removeFinds, personData, forgetPerson, status, connectLidarr, setMusicAssistant, setOptions, disconnect, decide, findRelease };
 }

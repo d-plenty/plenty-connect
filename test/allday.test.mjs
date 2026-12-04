@@ -1,20 +1,25 @@
-// 0.9.7: an all-day event keeps the day it ends on (the way phones and Home Assistant's are kept), so a one-day event
-// from a calendar link isn't shown as two days, and a calendar file written for it says the day after.
+// All-day events: Plenty Calendar 0.10 sends days as midnight UTC (the last day included); phones before it sent
+// their own midnight (first day) and noon (last day). The .ics and Home Assistant read both as the same days.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ics } from '../src/download.mjs';
+import { ics, allDayDay } from '../src/download.mjs';
 
-const day = (s) => Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8));
+const D = (s) => Date.parse(s);
+const days = (e) => ics([{ id: 'x', data: { title: 't', allDay: true, ...e } }]).bytes.toString().match(/DT(?:START|END);VALUE=DATE:(\d+)/g).map((l) => l.slice(-8));
 
-test('a one-day all-day event is written with DTEND the day after', () => {
-  const out = ics([{ id: 'e1', data: { title: 'Term 4 ends', start: day('20261216'), end: day('20261216'), allDay: true } }]).bytes.toString();
-  assert.match(out, /DTSTART;VALUE=DATE:20261216/);
-  assert.match(out, /DTEND;VALUE=DATE:20261217/);
+test('an all-day event shows on the same days whichever Calendar sent it', () => {
+  // 5 and 6 December
+  assert.deepEqual(days({ start: D('2026-12-05T00:00:00Z'), end: D('2026-12-06T00:00:00Z') }), ['20261205', '20261207']);
+  // from Brisbane before 0.10: 5 Dec 00:00 local is 4 Dec 14:00 UTC (it showed a day early)
+  assert.deepEqual(days({ start: D('2026-12-04T14:00:00Z'), end: D('2026-12-06T02:00:00Z'), tz: 'Australia/Brisbane' }), ['20261205', '20261207']);
+  // from Perth, and from somewhere behind UTC
+  assert.deepEqual(days({ start: D('2026-12-04T16:00:00Z'), end: D('2026-12-06T04:00:00Z'), tz: 'Australia/Perth' }), ['20261205', '20261207']);
+  assert.deepEqual(days({ start: D('2026-12-05T08:00:00Z'), end: D('2026-12-06T20:00:00Z'), tz: 'America/Los_Angeles' }), ['20261205', '20261207']);
+  // one day
+  assert.deepEqual(days({ start: D('2026-12-05T00:00:00Z') }), ['20261205', '20261206']);
 });
 
-test('a three-day all-day event ends the day after its last day; no end means one day', () => {
-  const out = ics([{ id: 'e2', data: { title: 'Camping', start: day('20261227'), end: day('20261229'), allDay: true } }]).bytes.toString();
-  assert.match(out, /DTEND;VALUE=DATE:20261230/);
-  const one = ics([{ id: 'e3', data: { title: 'Bins', start: day('20261201'), end: null, allDay: true } }]).bytes.toString();
-  assert.match(one, /DTEND;VALUE=DATE:20261202/);
+test('a day with an unknown time zone is read in UTC, and midnight UTC is left as it is', () => {
+  assert.equal(allDayDay(D('2026-12-04T14:00:00Z'), 'Not/AZone'), D('2026-12-04T00:00:00Z'));
+  assert.equal(allDayDay(D('2026-12-05T00:00:00Z'), 'Australia/Brisbane'), D('2026-12-05T00:00:00Z'));
 });

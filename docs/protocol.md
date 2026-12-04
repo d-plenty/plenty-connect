@@ -248,3 +248,15 @@ a change that won over someone else's). Notes keep every change, as before. Ordi
 own things aren't copied, and calendar link events aren't kept (they're fetched again from the link). Files a
 deleted thing used (photos, recordings) wait 30 days too. The copies are in Recently deleted on the web page and in
 the Plenty Connect app (Run the server), with Put back. A person deleted from the recycle bin goes with their copies.
+
+## All-day events (0.12)
+
+An all-day event's `start` and `end` are midnight UTC of its first and last day (the last day included), as Plenty
+Calendar 0.10 and later send them. Phones before that sent their own midnight (first day) and noon (last day); the
+server reads a day that isn't midnight UTC in the event's `tz` (the server's own time zone if it has none), so the
+.ics, calendar feeds and Home Assistant show both on the right days.
+
+## Too big (0.12)
+
+A request bigger than its limit is answered `413 { error: "too-big" }` (with `Connection: close`), not a dropped
+connection: a phone can tell "too big for this server" from "can't reach the server".

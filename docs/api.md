@@ -24,6 +24,8 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | GET | `/api/v1/files/([A-Za-z0-9_-]{43})` | A joined phone (signed): whoever sent it, or someone who can see a record that uses it | Download a picture or attachment by its sha256. |
 | GET | `/api/v1/web/deleted` | Admin (web or phone) | Recently deleted: everything deleted in the last 30 days that has a kept copy, newest first (0.11.1). |
 | POST | `/api/v1/web/deleted/restore` | Admin (web or phone) | Put back `{ c, id }`: as its owner, shared as it was; its calendar, list or folder comes back first if that went too, and what was deleted with a calendar, list or folder comes back in it. |
+| GET | `/api/v1/music/finds` | A joined phone (signed) | This person's song finds `{ finds: [{ title, artist, album, year, isrc, at, by, cover }] }`, newest first (0.12). |
+| POST | `/api/v1/music/finds/remove` | A joined phone (signed) | Remove this person's finds `{ finds: [{ at, title }] }` (0.12). |
 | POST | `/api/v1/move` | A joined phone (signed) | Take your things back from an old install or phone: moves a record onto this app's own name (0.11, see protocol.md). |
 | POST | `/api/v1/join-codes` | A joined phone (signed) | Join once: a code for each other Plenty app on the phone, joining as the same person. |
 | POST | `/api/v1/leave` | A joined phone (signed) | This app leaves the server; with all: true, every Plenty app on this phone. |

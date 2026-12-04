@@ -746,7 +746,7 @@ function downloadTab() {
       out.replaceChildren(message('error', ex.message));
     }
   };
-  const buttons = Object.entries(o.collections).map(([coll, name]) => h('button', { class: 'btn', onclick: () => go(coll) },
+  const buttons = [...Object.entries(o.collections), ['music', 'Music: song finds and requests']].map(([coll, name]) => h('button', { class: 'btn', onclick: () => go(coll) },
     icon(I.down, { size: 18 }), h('span', {}, name, h('span', { class: 'sr' }, ', '), h('span', { class: 'muted' }, ` · ${COLL_FILE[coll] ?? '.json file'}`))));
   return [card('Download your data', h('div', { class: 'card-body' },
     h('label', { class: 'field wide', for: 'dl-who' }, 'Whose data', who),

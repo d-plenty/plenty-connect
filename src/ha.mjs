@@ -15,6 +15,7 @@
 
 import { seal, open, b64u, sha256 } from './store.mjs';
 import { HttpError } from './auth.mjs';
+import { allDayDay } from './download.mjs';
 
 const TIMEOUT = 15_000;
 
@@ -425,7 +426,12 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     const end = Number(d.end ?? d.start);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) throw new HttpError(400, 'times', 'An event needs a start before its end.');
     // Home Assistant's all-day ends are the day after; Plenty Calendar keeps the last day
-    return d.allDay ? { start: isoDay(start), end: isoDay(end + DAY) } : { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+    // (an all-day day from before Calendar 0.10 is the phone's own midnight or noon: read in the event's tz)
+    if (d.allDay) {
+      const first = allDayDay(start, d.tz);
+      return { start: isoDay(first), end: isoDay(Math.max(allDayDay(end, d.tz), first) + DAY) };
+    }
+    return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
   };
   const text = (v, max) => (v == null ? undefined : String(v).slice(0, max));
 

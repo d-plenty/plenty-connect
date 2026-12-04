@@ -14,6 +14,27 @@ const csvCell = (v) => {
 };
 const csv = (head, rows) => [head.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\r\n') + '\r\n';
 const iso = (ms) => (ms ? new Date(ms).toISOString() : '');
+/**
+ * An all-day event's day, as midnight UTC that day (ms). Plenty Calendar 0.10 and later send all-day days as midnight
+ * UTC; earlier phones sent their own midnight (the first day) and noon (the last day), which from Australia is the
+ * day before in UTC. A day that isn't midnight UTC is read in the time zone the event was sent with (its tz), as
+ * Plenty Calendar's AllDay does; with no tz, the server's own (TZ), else UTC.
+ */
+export function allDayDay(ms, tz = null) {
+  const n = Number(ms);
+  if (!Number.isFinite(n)) return n;
+  if (((n % 86_400_000) + 86_400_000) % 86_400_000 === 0) return n;
+  let zone = tz || process.env.TZ || 'UTC';
+  let parts;
+  try {
+    parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(n));
+  } catch {
+    zone = 'UTC';
+    parts = new Date(n).toISOString().slice(0, 10);
+  }
+  return Date.parse(`${parts}T00:00:00Z`);
+}
+
 const icsDate = (ms, allDay) => (allDay ? new Date(ms).toISOString().slice(0, 10).replace(/-/g, '') : new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''));
 /** vCard and iCalendar lines are folded at 75 octets. */
 const fold = (line) => {
@@ -60,9 +81,10 @@ export function ics(rows, name = null) {
   if (name) lines.push(`X-WR-CALNAME:${esc(name)}`, 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H');
   for (const { id, data: e } of rows) {
     lines.push('BEGIN:VEVENT', `UID:${esc(id)}@plenty`, `DTSTAMP:${icsDate(e.updated ?? Date.now())}`);
-    lines.push(e.allDay ? `DTSTART;VALUE=DATE:${icsDate(e.start, true)}` : `DTSTART:${icsDate(e.start)}`);
+    const first = e.allDay ? allDayDay(e.start, e.tz) : e.start;
+    lines.push(e.allDay ? `DTSTART;VALUE=DATE:${icsDate(first, true)}` : `DTSTART:${icsDate(e.start)}`);
     // all day: Plenty keeps the day it ends on; a calendar file wants the day after (DTEND isn't part of the event)
-    if (e.allDay) lines.push(`DTEND;VALUE=DATE:${icsDate(Math.max(e.end ?? e.start, e.start) + 86_400_000, true)}`);
+    if (e.allDay) lines.push(`DTEND;VALUE=DATE:${icsDate(Math.max(allDayDay(e.end ?? e.start, e.tz), first) + 86_400_000, true)}`);
     else if (e.end) lines.push(`DTEND:${icsDate(e.end)}`);
     lines.push(`SUMMARY:${esc(e.title)}`);
     if (e.location) lines.push(`LOCATION:${esc(e.location)}`);
