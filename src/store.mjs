@@ -35,6 +35,7 @@ export const COLLECTIONS = {
   recipes: 'Recipes',
   mealplan: 'Meal plan',
   warranties: 'Warranties, their receipts and claims',
+  photoshares: 'Photos sent to family (until they have them)',
 };
 /**
  * How a record is shared:
