@@ -13,7 +13,7 @@ import { isHomeAddress } from './net.mjs';
 import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 
-export const VERSION = '0.11.0';
+export const VERSION = '0.11.1';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -1063,6 +1063,44 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   });
 
   /** A short list of one kind of data for the web page (names and who has them, never the contents). */
+  /**
+   * Recently deleted (0.11.1): everything deleted in the last 30 days that the server kept a copy of, newest first,
+   * with a name to know it by. Put back with POST /api/v1/web/deleted/restore { c, id }.
+   */
+  on('GET', '/api/v1/web/deleted', 'web', () => {
+    const n = names();
+    const phones = new Map(S.devices({ all: true }).map((d) => [prefixOf(d.id), d]));
+    const byWho = (by) => {
+      if (!by) return null;
+      const d = S.device(by);
+      if (d) return `${d.name}${d.app ? ` (${d.app})` : ''}`;
+      return by === 'web' ? 'the web page' : by === 'ha' ? 'Home Assistant' : null;
+    };
+    const items = S.recentlyDeleted(now() - 30 * 86_400_000).map((r) => {
+      const d = r.data;
+      const label = (nameText(d.name) || String(d.title ?? d.path ?? d.label ?? d.list ?? d.number ?? '') ||
+        (Array.isArray(d.addresses) ? d.addresses.filter((a) => typeof a === 'string').join(', ') : '')).slice(0, 120);
+      const ph = r.id[12] === '.' ? phones.get(r.id.slice(0, 13)) : null;
+      return {
+        c: r.coll, id: r.id, name: label || '(no name)', kind: COLLECTIONS[r.coll] ?? r.coll,
+        owner: r.owner === HOUSEHOLD ? 'The household' : n[r.owner] ?? 'Someone',
+        deleted: r.deleted, by: byWho(r.by), phone: ph?.name ?? null,
+        // a copy an old install sent (replaced or off the server): putting it back can make a second one
+        oldInstall: !!(ph && ph.removed),
+      };
+    });
+    return { items, days: 30 };
+  });
+  on('POST', '/api/v1/web/deleted/restore', 'web', ({ body }) => {
+    const c = String(body.c ?? '');
+    const id = String(body.id ?? '');
+    if (!isCollection(c) || !/^[A-Za-z0-9_.:-]{1,128}$/.test(id)) throw new HttpError(400, 'bad', 'That isn\'t something that was deleted.');
+    const back = S.tx(() => S.putBack(c, id, 'web'));
+    if (back === null) throw new HttpError(404, 'not-kept', 'There\'s no copy of that to put back (copies are kept for 30 days).');
+    if (back.length) S.note('put-back', { c, id, with: back.length - 1 });
+    return { ok: true, back };
+  });
+
   on('GET', '/api/v1/web/list/([a-z]+)', 'web', ({ m }) => {
     const coll = m[1];
     if (!isCollection(coll)) throw new HttpError(404, 'not-found', 'There is no data of that kind.');
