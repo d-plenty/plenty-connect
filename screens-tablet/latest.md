@@ -1,9 +1,9 @@
 # screens-tablet: success
 
-- commit: de89de65c8c2116faba5a12212abc792fb9bfa9d
+- commit: 0ee36f1b515f8a97b8c39618fe2a49964fc602d2
 - ref: main
-- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47263830723
-- time: 2026-12-04T04:14:27Z
+- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47267765806
+- time: 2026-12-04T04:46:07Z
 
 ## Errors
 ```
@@ -90,7 +90,7 @@ w: file:///home/runner/work/plenty-connect/plenty-connect/android/app/src/main/k
 > Task :app:packageFossDebug
 > Task :app:createFossDebugApkListingFileRedirect
 > Task :app:assembleFossDebug
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796357110089.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796358991436.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/plenty-connect/plenty-connect/android/build/reports/problems/problems-report.html
 
@@ -100,7 +100,7 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/9.8.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 1m 24s
+BUILD SUCCESSFUL in 1m 51s
 62 actionable tasks: 62 executed
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.2/userguide/configuration_cache_enabling.html
 Screen: tablet, 1600x2560
