@@ -141,4 +141,39 @@ if (process.argv[3] === 'compare') {
   }
 }
 
+// "gone": everything deleted in the last days (calendar link events left out), and for each whether the same thing (same
+// kind, owner and name) is still on the server. Only "NOT HERE" lines are worth a look; each says if a copy was kept.
+if (process.argv[3] === 'gone') {
+  out.length = 0;
+  p(`# Deleted in the last ${days} days, and whether the same thing is still here (read only), ${when(Date.now())}`);
+  const latest = db.prepare('SELECT data FROM versions WHERE coll = ? AND id = ? ORDER BY saved DESC LIMIT 1');
+  const live = db.prepare('SELECT id, data FROM records WHERE deleted = 0 AND coll = ? AND owner = ?');
+  const liveNames = new Map();
+  const namesOf = (coll, owner) => {
+    const k = `${coll}|${owner}`;
+    if (!liveNames.has(k)) liveNames.set(k, new Set(live.all(coll, owner).map((r) => nameOf(unseal(r.data, `${coll}/${r.id}`)))));
+    return liveNames.get(k);
+  };
+  const dels = db.prepare('SELECT coll, id, owner, updated FROM records WHERE deleted = 1 AND updated >= ? ORDER BY coll, updated').all(since);
+  const tally = {};
+  const missing = [];
+  for (const d of dels) {
+    if (d.id.startsWith('link_')) continue;
+    const v = latest.get(d.coll, d.id);
+    const name = v ? nameOf(unseal(v.data, `${d.coll}/${d.id}`)) : '(no copy)';
+    const k = `${who(d.owner)} | ${d.coll}`;
+    tally[k] ??= { gone: 0, here: 0 };
+    tally[k].gone++;
+    if (v && namesOf(d.coll, d.owner).has(name)) tally[k].here++;
+    else missing.push(`- NOT HERE | ${k} | "${name}" | ${d.id} | sent by ${label(d.id)}, deleted ${when(d.updated)} | copy kept: ${v ? 'yes' : 'NO'}`);
+  }
+  p('\n## Deleted, and still here under the same name');
+  for (const [k, t] of Object.entries(tally)) p(`- ${k}: ${t.gone} deleted, ${t.here} still here by name, ${t.gone - t.here} not`);
+  if (!Object.keys(tally).length) p('- nothing deleted');
+  p('\n## Deleted and not here any more (worth a look)');
+  for (const line of missing.slice(0, 60)) p(line);
+  if (missing.length > 60) p(`- and ${missing.length - 60} more`);
+  if (!missing.length) p('- none: everything deleted is still here under the same name');
+}
+
 console.log(out.join('\n'));
