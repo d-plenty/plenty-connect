@@ -101,49 +101,44 @@ Settings > Run the server > Backups
 
 - Settings > Run the server > Backups: opened a new screen or dialog
 
-![Settings > Run the server > Server address](shots/023-settings-run-the-server-server-address.png)  
-Settings > Run the server > Server address
-
-- Settings > Run the server > Server address: opened a new screen or dialog
-
-![Settings > About Run the server](shots/024-settings-about-run-the-server.png)  
+![Settings > About Run the server](shots/023-settings-about-run-the-server.png)  
 Settings > About Run the server
 
 - Settings > About Run the server: opened a new screen or dialog
 
-![Settings > Make it yours](shots/025-settings-make-it-yours.png)  
+![Settings > Make it yours](shots/024-settings-make-it-yours.png)  
 Settings > Make it yours
 
 - Settings > Make it yours: opened a new screen or dialog
 
-![Settings > Accessibility](shots/026-settings-accessibility.png)  
+![Settings > Accessibility](shots/025-settings-accessibility.png)  
 Settings > Accessibility
 
 - Settings > Accessibility: opened a new screen or dialog
 
-![Settings > Language and region](shots/027-settings-language-and-region.png)  
+![Settings > Language and region](shots/026-settings-language-and-region.png)  
 Settings > Language and region
 
 - Settings > Language and region: opened a new screen or dialog
 
-![Settings > Plenty Connect](shots/028-settings-plenty-connect.png)  
+![Settings > Plenty Connect](shots/027-settings-plenty-connect.png)  
 Settings > Plenty Connect
 
 - Settings > Plenty Connect: opened a new screen or dialog
 
-![Settings > Privacy and security](shots/029-settings-privacy-and-security.png)  
+![Settings > Privacy and security](shots/028-settings-privacy-and-security.png)  
 Settings > Privacy and security
 
 - Settings > Privacy and security: opened a new screen or dialog
 
-![Settings > Advanced](shots/030-settings-advanced.png)  
+![Settings > Advanced](shots/029-settings-advanced.png)  
 Settings > Advanced
 
 - Settings > Advanced: opened a new screen or dialog
 
 - Settings > Help: opened another app (com.android.chrome)
 
-![Settings > About](shots/031-settings-about.png)  
+![Settings > About](shots/030-settings-about.png)  
 Settings > About
 
 - Settings > About: opened a new screen or dialog
@@ -158,9 +153,10 @@ Settings > About
 - Declan's work phone (still on the server): one of each, "From your other phone (…)". They stay that phone's.
 - Recordings (with their audio): one from the old phone, one from the work phone, and "Sam's voice memo" shared with Declan, view only.
 - Recipes: a meal on the plan with each recipe. Files: Declan's settings with two clouds, from the old phone.
+- Talk: a contact, a call and a text from each phone (and the same for Contacts, Phone and Messages on their own).
 
 ## Server log
 ```
 plenty-connect: not set up yet. Open the web page and use this setup code: TEST-HOUS-EHLD
-Plenty Connect 0.12.0 on port 8787, data in /tmp/household-Q48WpQ
+Plenty Connect 0.12.0 on port 8787, data in /tmp/household-uKenCl
 ```
