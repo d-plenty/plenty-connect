@@ -1,6 +1,6 @@
 {
   "name": "plenty-connect",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "private": true,
   "description": "Plenty Connect: the self-hosted household server for the Plenty apps. Syncs and backs up contacts, calls, texts, calendars, notes, to-do lists, maps and recipes, runs Home Assistant for the household, and handles Plenty Music's requests (Lidarr) and speakers (Music Assistant).",
   "license": "GPL-3.0-only",

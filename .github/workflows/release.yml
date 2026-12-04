@@ -55,21 +55,23 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Release notes
+        if: steps.v.outputs.go == 'true'
+        run: |
+          {
+            echo "Plenty Connect ${{ steps.v.outputs.tag }} (testing)"
+            echo
+            echo '```'
+            echo "docker pull ghcr.io/plentysoftware/plenty-connect:${{ steps.v.outputs.tag }}"
+            echo '```'
+            echo "See the README for the compose file, and docs/guide.md for everything else."
+            # a note for this release only (.github/release-note.md), when there is one
+            if [ -f .github/release-note.md ]; then echo; cat .github/release-note.md; fi
+          } > notes.md
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         if: steps.v.outputs.go == 'true'
         with:
           tag_name: ${{ steps.v.outputs.tag }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: false
-          body: |
-            Plenty Connect ${{ steps.v.outputs.tag }}
-
-            ```
-            docker pull ghcr.io/plentysoftware/plenty-connect:${{ steps.v.outputs.tag }}
-            ```
-            See the README for the compose file.
-
-            **The image has moved** to `ghcr.io/plentysoftware/plenty-connect` (Plenty Software). Servers on the old
-            `ghcr.io/d-plenty/plenty-connect` won't see new versions: change the `image:` line in your compose file to
-            `ghcr.io/plentysoftware/plenty-connect:latest` and update once. Your data stays as it is. The Plenty apps
-            have new app IDs (org.plentysoftware) in this release, so phones join again with the new apps.
+          body_path: notes.md
