@@ -1,15 +1,47 @@
 # screens-tablet: success
 
-- commit: 5f0365d2e9eca7c76dbc48c14dbde4bd2df7412f
+- commit: e9263663199a189599913b0ddc43e1364ca49998
 - ref: main
-- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47377323107
-- time: 2026-12-04T17:13:17Z
+- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47408267995
+- time: 2026-12-04T19:36:14Z
 
 ## Errors
 ```
 ```
 ## End of the log
 ```
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1182:50 'static fun getBitmap(p0: ContentResolver!, p1: Uri!): Bitmap!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1342:62 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1342:65 'static field CONTENT_ITEM_TYPE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1343:47 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1344:47 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1344:50 'static field PROTOCOL: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1345:47 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1345:50 'static field CUSTOM_PROTOCOL: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/Converters.kt:41:34 Condition is always 'false'.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/LocalContactsHelper.kt:21:97 Unchecked cast of 'MutableList<Contact?>' to 'ArrayList<Contact>'.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/LocalContactsHelper.kt:78:46 'static fun getBitmap(p0: ContentResolver!, p1: Uri!): Bitmap!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/LocalContactsHelper.kt:150:67 Unchecked cast of 'MutableList<Long?>' to 'ArrayList<Long>'.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/MyContextWrapper.kt:25:26 'constructor(p0: String!): Locale' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/MyContextWrapper.kt:38:71 'field locale: Locale!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/MyContextWrapper.kt:44:16 'field locale: Locale!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/SimpleContactsHelper.kt:333:38 'fun getDrawable(p0: Int): Drawable!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/SimpleContactsHelper.kt:385:22 'fun into(p0: Int, p1: Int): FutureTarget<Bitmap!>!' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:141:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:141:28 'static field PROTOCOL_AIM: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:142:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:142:28 'static field PROTOCOL_YAHOO: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:143:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:143:28 'static field PROTOCOL_MSN: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:144:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:144:28 'static field PROTOCOL_ICQ: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:145:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:145:28 'static field PROTOCOL_SKYPE: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:146:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:146:28 'static field PROTOCOL_GOOGLE_TALK: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:147:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:147:28 'static field PROTOCOL_QQ: Int' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:148:25 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:148:28 'static field PROTOCOL_JABBER: Int' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/VcfExporter.kt:171:66 'static fun getBitmap(p0: ContentResolver!, p1: Uri!): Bitmap!' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/interfaces/ItemMoveCallback.kt:23:40 'val adapterPosition: Int' is deprecated. Deprecated in Java.
@@ -58,7 +90,7 @@ w: file:///home/runner/work/plenty-connect/plenty-connect/android/app/src/main/k
 > Task :app:packageFossDebug
 > Task :app:createFossDebugApkListingFileRedirect
 > Task :app:assembleFossDebug
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796402115249.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796412394388.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/plenty-connect/plenty-connect/android/build/reports/problems/problems-report.html
 
@@ -68,64 +100,32 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/9.8.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 2m 24s
+BUILD SUCCESSFUL in 1m 58s
 62 actionable tasks: 62 executed
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.2/userguide/configuration_cache_enabling.html
-/home/runner/work/plenty-connect/plenty-connect/.screens/plenty-apps/tools/screens.py:349: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
-  tap(find(name) or n)          # change it back
-/home/runner/work/plenty-connect/plenty-connect/.screens/plenty-apps/tools/screens.py:349: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
-  tap(find(name) or n)          # change it back
-/home/runner/work/plenty-connect/plenty-connect/.screens/plenty-apps/tools/screens.py:349: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
-  tap(find(name) or n)          # change it back
-/home/runner/work/plenty-connect/plenty-connect/.screens/plenty-apps/tools/screens.py:349: DeprecationWarning: Testing an element's truth value will always return True in future versions.  Use specific 'len(elem)' or 'elem is not None' test instead.
-  tap(find(name) or n)          # change it back
 Screen: tablet, 1600x2560
 
 ## light
 
 - Settings > Make it yours: opened a new screen or dialog
+- Settings > Accessibility: opened a new screen or dialog
+- Settings > Language and region: opened a new screen or dialog
+- Settings > Plenty Connect: opened a new screen or dialog
+- Settings > Privacy and security: opened a new screen or dialog
+- Settings > Advanced: opened a new screen or dialog
+- Settings > Help: opened another app (com.android.chrome)
 - Settings > About: opened a new screen or dialog
-- Settings > Light or dark, Follow phone: opened a new screen or dialog
-- Settings > About Light or dark: opened a new screen or dialog
-- Settings > Style, Plenty: opened a new screen or dialog
-- Settings > About Style: opened a new screen or dialog
-- Settings > True black in dark mode: changed something on the page
-- Settings > About True black in dark mode: opened a new screen or dialog
-- Settings > Use the Plenty Apps colours: changed something on the page
-- Settings > About Use the Plenty Apps colours: opened a new screen or dialog
-- Settings > Accent colour, Green #3DDC97: opened a new screen or dialog
-- Settings > About Accent colour: opened a new screen or dialog
-- Settings > Theme colour, Dark blue #0F1F3A: opened a new screen or dialog
-- Settings > About Theme colour: opened a new screen or dialog
-- Settings > Corners, Round: opened a new screen or dialog
-- Settings > About Corners: opened a new screen or dialog
-- Settings > Spacing, Normal: opened a new screen or dialog
-- Settings > About Spacing: opened a new screen or dialog
-- Settings > Names under the tabs, Always: opened a new screen or dialog
-- Settings > About Names under the tabs: opened a new screen or dialog
 
 ## dark (true black)
 
 - Settings > Make it yours: opened a new screen or dialog
+- Settings > Accessibility: opened a new screen or dialog
+- Settings > Language and region: opened a new screen or dialog
+- Settings > Plenty Connect: opened a new screen or dialog
+- Settings > Privacy and security: opened a new screen or dialog
+- Settings > Advanced: opened a new screen or dialog
+- Settings > Help: opened another app (com.android.chrome)
 - Settings > About: opened a new screen or dialog
-- Settings > Light or dark, Follow phone: opened a new screen or dialog
-- Settings > About Light or dark: opened a new screen or dialog
-- Settings > Style, Plenty: opened a new screen or dialog
-- Settings > About Style: opened a new screen or dialog
-- Settings > True black in dark mode: changed something on the page
-- Settings > About True black in dark mode: opened a new screen or dialog
-- Settings > Use the Plenty Apps colours: changed something on the page
-- Settings > About Use the Plenty Apps colours: opened a new screen or dialog
-- Settings > Accent colour, Green #3DDC97: opened a new screen or dialog
-- Settings > About Accent colour: opened a new screen or dialog
-- Settings > Theme colour, Dark blue #0F1F3A: opened a new screen or dialog
-- Settings > About Theme colour: opened a new screen or dialog
-- Settings > Corners, Round: opened a new screen or dialog
-- Settings > About Corners: opened a new screen or dialog
-- Settings > Spacing, Normal: opened a new screen or dialog
-- Settings > About Spacing: opened a new screen or dialog
-- Settings > Names under the tabs, Always: opened a new screen or dialog
-- Settings > About Names under the tabs: opened a new screen or dialog
 
 ## The icon on the home screen
 
