@@ -176,4 +176,46 @@ if (process.argv[3] === 'gone') {
   if (!missing.length) p('- none: everything deleted is still here under the same name');
 }
 
+// "calendars": every calendar and list on the server with how many events or to-dos it holds, and every event or
+// to-do deleted in the last days with the calendar or list it was in. Names only (no notes, places or times).
+if (process.argv[3] === 'calendars') {
+  out.length = 0;
+  p(`# Calendars and lists (read only), ${when(Date.now())}`);
+  const recs = db.prepare("SELECT coll, id, owner, deleted, updated, data FROM records WHERE coll IN ('calendars', 'events', 'lists', 'todo') AND id NOT LIKE 'link_%'").all();
+  const latest = db.prepare('SELECT data FROM versions WHERE coll = ? AND id = ? ORDER BY saved DESC LIMIT 1');
+  const data = (r) => (r.deleted ? (() => { const v = latest.get(r.coll, r.id); return v ? unseal(v.data, `${r.coll}/${r.id}`) : null; })() : unseal(r.data, `${r.coll}/${r.id}`));
+  const cals = new Map();
+  for (const r of recs.filter((r) => r.coll === 'calendars')) cals.set(r.id, { r, d: data(r), live: 0 });
+  const events = recs.filter((r) => r.coll === 'events').map((r) => ({ r, d: data(r) }));
+  for (const e of events) if (!e.r.deleted && cals.has(e.d?.calendar)) cals.get(e.d.calendar).live++;
+  p('\n## Calendars');
+  for (const [id, c] of cals) {
+    if (c.r.deleted && c.r.updated < since) continue;
+    p(`- ${c.r.deleted ? 'DELETED ' + when(c.r.updated) : 'here'} | ${who(c.r.owner)} | "${nameOf(c.d)}" | ${id} | ${label(id)} | events here: ${c.live}`);
+  }
+  const loose = events.filter((e) => !e.r.deleted && !cals.has(e.d?.calendar)).length;
+  if (loose) p(`- (and ${loose} events whose calendar isn't on the server)`);
+  p(`\n## Events deleted in the last ${days} days (only those with a copy kept show a name)`);
+  const gone = events.filter((e) => e.r.deleted && e.r.updated >= since);
+  const byCal = {};
+  for (const e of gone) {
+    const c = e.d?.calendar;
+    const k = c ? `"${nameOf(cals.get(c)?.d)}" (${c}${cals.get(c)?.r.deleted ? ', deleted' : cals.get(c) ? '' : ', not on the server'})` : 'no copy, calendar unknown';
+    (byCal[k] ??= []).push(e.d ? `"${nameOf(e.d)}"` : '?');
+  }
+  for (const [k, names] of Object.entries(byCal)) p(`- ${k}: ${names.length}: ${names.slice(0, 30).join(', ')}`);
+  if (!gone.length) p('- none');
+  p('\n## To-do lists');
+  const todo = recs.filter((r) => r.coll === 'todo').map((r) => ({ r, d: data(r) }));
+  const lists = todo.filter((t) => t.d?.kind === 'list' || t.r.id.startsWith('list_'));
+  const items = todo.filter((t) => !lists.includes(t));
+  for (const { r, d } of lists) {
+    if (r.deleted && r.updated < since) continue;
+    const n = items.filter((t) => !t.r.deleted && t.d?.list === r.id).length;
+    p(`- ${r.deleted ? 'DELETED ' + when(r.updated) : 'here'} | ${who(r.owner)} | "${nameOf(d)}" | ${r.id} | ${label(r.id)} | to-dos here: ${n}`);
+  }
+  const gt = items.filter((t) => t.r.deleted && t.r.updated >= since);
+  p(`- to-dos deleted in the last ${days} days: ${gt.length}${gt.length ? ': ' + gt.slice(0, 20).map((t) => `"${nameOf(t.d)}"`).join(', ') : ''}`);
+}
+
 console.log(out.join('\n'));
