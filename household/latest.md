@@ -1,15 +1,23 @@
 # household: success
 
-- commit: 935109db5cdc0ef826ecd8ed2cd6367622853bf0
+- commit: b377ff57be93f2dd7fb75cad8472c186630f3f84
 - ref: main
-- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47330460912
-- time: 2026-12-04T12:11:24Z
+- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47375260669
+- time: 2026-12-04T16:32:03Z
 
 ## Errors
 ```
 ```
 ## End of the log
 ```
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1040:87 'static field CONTENT_ITEM_TYPE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1049:62 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1049:65 'static field CONTENT_ITEM_TYPE: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1050:47 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1051:47 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1051:50 'static field PROTOCOL: String' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1052:47 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1052:50 'static field CUSTOM_PROTOCOL: String' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1182:50 'static fun getBitmap(p0: ContentResolver!, p1: Uri!): Bitmap!' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1342:62 'class Im : Any, ContactsContract.CommonDataKinds.CommonColumns, ContactsContract.DataColumnsWithJoins' is deprecated. Deprecated in Java.
 w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/commons/src/main/kotlin/org/fossify/commons/helpers/ContactsHelper.kt:1342:65 'static field CONTENT_ITEM_TYPE: String' is deprecated. Deprecated in Java.
@@ -79,7 +87,7 @@ w: file:///home/runner/work/plenty-connect/plenty-connect/android/plenty-apps/co
 > Task :plenty-apps:commons:bundleLibRuntimeToDirDebug
 
 > Task :app:compileFossDebugKotlin
-w: file:///home/runner/work/plenty-connect/plenty-connect/android/app/src/main/kotlin/org/plentysoftware/connect/app/SignInActivity.kt:33:50 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
+w: file:///home/runner/work/plenty-connect/plenty-connect/android/app/src/main/kotlin/org/plentysoftware/connect/app/SignInActivity.kt:35:50 Unnecessary non-null assertion (!!) on a non-null receiver of type 'String'.
 
 > Task :app:compileFossDebugJavaWithJavac
 > Task :app:compressFossDebugJavaRes
@@ -90,7 +98,7 @@ w: file:///home/runner/work/plenty-connect/plenty-connect/android/app/src/main/k
 > Task :app:packageFossDebug
 > Task :app:createFossDebugApkListingFileRedirect
 > Task :app:assembleFossDebug
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796385733413.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1796401399347.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/plenty-connect/plenty-connect/android/build/reports/problems/problems-report.html
 
@@ -100,7 +108,7 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/9.8.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 1m 25s
+BUILD SUCCESSFUL in 1m 38s
 62 actionable tasks: 62 executed
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.2/userguide/configuration_cache_enabling.html
 Screen: normal, 1080x2400
@@ -120,14 +128,6 @@ Screen: normal, 1080x2400
 - Settings > Run the server > Home Assistant: opened a new screen or dialog
 - Settings > Run the server > Calendar links: opened a new screen or dialog
 - Settings > Run the server > Backups: opened a new screen or dialog
-- Settings > About Run the server: opened a new screen or dialog
-- Settings > Make it yours: opened a new screen or dialog
-- Settings > Accessibility: opened a new screen or dialog
-- Settings > Language and region: opened a new screen or dialog
-- Settings > Plenty Connect: opened a new screen or dialog
-- Settings > Privacy and security: opened a new screen or dialog
-- Settings > Advanced: opened a new screen or dialog
-- Settings > Help: opened another app (com.android.chrome)
-- Settings > About: opened a new screen or dialog
+- Settings > Run the server > Two-step sign-in (recommended): opened a new screen or dialog
 0 problems
 ```

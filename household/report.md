@@ -101,47 +101,10 @@ Settings > Run the server > Backups
 
 - Settings > Run the server > Backups: opened a new screen or dialog
 
-![Settings > About Run the server](shots/023-settings-about-run-the-server.png)  
-Settings > About Run the server
+![Settings > Run the server > Two-step sign-in (recommended)](shots/023-settings-run-the-server-two-step-sign-in-recommended.png)  
+Settings > Run the server > Two-step sign-in (recommended)
 
-- Settings > About Run the server: opened a new screen or dialog
-
-![Settings > Make it yours](shots/024-settings-make-it-yours.png)  
-Settings > Make it yours
-
-- Settings > Make it yours: opened a new screen or dialog
-
-![Settings > Accessibility](shots/025-settings-accessibility.png)  
-Settings > Accessibility
-
-- Settings > Accessibility: opened a new screen or dialog
-
-![Settings > Language and region](shots/026-settings-language-and-region.png)  
-Settings > Language and region
-
-- Settings > Language and region: opened a new screen or dialog
-
-![Settings > Plenty Connect](shots/027-settings-plenty-connect.png)  
-Settings > Plenty Connect
-
-- Settings > Plenty Connect: opened a new screen or dialog
-
-![Settings > Privacy and security](shots/028-settings-privacy-and-security.png)  
-Settings > Privacy and security
-
-- Settings > Privacy and security: opened a new screen or dialog
-
-![Settings > Advanced](shots/029-settings-advanced.png)  
-Settings > Advanced
-
-- Settings > Advanced: opened a new screen or dialog
-
-- Settings > Help: opened another app (com.android.chrome)
-
-![Settings > About](shots/030-settings-about.png)  
-Settings > About
-
-- Settings > About: opened a new screen or dialog
+- Settings > Run the server > Two-step sign-in (recommended): opened a new screen or dialog
 # The test household
 
 - Declan (admin): the app on the emulator joins as him.
@@ -158,5 +121,5 @@ Settings > About
 ## Server log
 ```
 plenty-connect: not set up yet. Open the web page and use this setup code: TEST-HOUS-EHLD
-Plenty Connect 0.12.0 on port 8787, data in /tmp/household-IkUd1j
+Plenty Connect 0.13.0 on port 8787, data in /tmp/household-R8U9Ff
 ```
