@@ -669,7 +669,13 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
      */
     putRecord({ coll, id, owner, share, deleted, data, by, keep = false }) {
       const prev = db.prepare('SELECT owner, share, rev, by, data, deleted FROM records WHERE coll = ? AND id = ?').get(coll, id);
-      if ((HISTORY.has(coll) || keep) && prev?.data && !prev.deleted) {
+      // 0.11.1: nothing goes for good straight away. A copy is kept for 30 days (Recently deleted, versions) when a
+      // thing is deleted, or written over by another phone or person (a reinstall sending its own over the old
+      // install's, a change that won), and notes keep every change. Calendar link events aren't kept: they're fetched
+      // again from the link.
+      const fromLink = id.startsWith('link_');
+      const otherHand = prev && prev.by && by && prev.by !== by;
+      if ((HISTORY.has(coll) || keep || ((deleted || otherHand) && !fromLink)) && prev?.data && !prev.deleted) {
         db.prepare('INSERT OR IGNORE INTO versions (coll, id, rev, saved, by, data) VALUES (?, ?, ?, ?, ?, ?)').run(coll, id, prev.rev, now(), prev.by, prev.data);
       }
       // Someone else making a deleted record again: it's a new thing, so the old owner's history isn't theirs to see.
@@ -779,6 +785,70 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     versions(coll, id) {
       return db.prepare('SELECT rev, saved, by, data FROM versions WHERE coll = ? AND id = ? ORDER BY rev DESC').all(coll, id)
         .map((v) => ({ rev: v.rev, saved: v.saved, by: v.by, data: JSON.parse(open(key, v.data, `${coll}/${id}`).toString('utf8')) }));
+    },
+    /**
+     * Recently deleted (0.11.1): things deleted since [since] that have a kept copy, newest first.
+     * Each is { coll, id, owner, share, deleted (when), by, data (the kept copy) }. Calendar link events aren't kept.
+     */
+    recentlyDeleted(since, limit = 2000) {
+      return db.prepare(`SELECT r.coll, r.id, r.owner, r.share, r.updated, r.by,
+          (SELECT v.data FROM versions v WHERE v.coll = r.coll AND v.id = r.id ORDER BY v.rev DESC LIMIT 1) AS kept
+        FROM records r WHERE r.deleted = 1 AND r.updated >= ? AND r.id NOT LIKE 'link\\_%' ESCAPE '\\'
+        ORDER BY r.updated DESC LIMIT ?`).all(since, limit)
+        .filter((r) => r.kept)
+        .map((r) => {
+          let data = null;
+          try {
+            data = JSON.parse(open(key, r.kept, `${r.coll}/${r.id}`).toString('utf8'));
+          } catch {
+            // a copy that can't be opened isn't offered
+          }
+          return { coll: r.coll, id: r.id, owner: r.owner, share: r.share, deleted: r.updated, by: r.by, data };
+        })
+        .filter((r) => r.data);
+    },
+    /**
+     * Puts a deleted thing back from its kept copy, as its owner, shared as it was. What it was in (its calendar,
+     * list, folder) comes back first if that was deleted too. Returns the things put back ([{ c, id }]), or null
+     * if there's no kept copy.
+     */
+    putBack(coll, id, by, depth = 0) {
+      const r = S.getRecord(coll, id);
+      if (!r) return null;
+      if (!r.deleted) return [];
+      const v = db.prepare('SELECT data FROM versions WHERE coll = ? AND id = ? ORDER BY rev DESC LIMIT 1').get(coll, id);
+      if (!v) return null;
+      const data = JSON.parse(open(key, v.data, `${coll}/${id}`).toString('utf8'));
+      const out = [];
+      const pr = parentRef(coll, data);
+      if (pr && depth < 3 && !(pr[0] === coll && pr[1] === id)) {
+        const parent = S.getRecord(pr[0], pr[1]);
+        if (parent?.deleted) out.push(...(S.putBack(pr[0], pr[1], by, depth + 1) ?? []));
+        // it came back with its parent (deleted together)
+        if (!S.getRecord(coll, id).deleted) return out;
+      }
+      S.putRecord({ coll, id, owner: r.owner, share: r.share, deleted: false, data, by });
+      out.push({ c: coll, id });
+      // a calendar, list or folder: what was deleted with it (within two minutes) comes back in it too
+      for (const [cc, field] of REFERS[coll] ?? []) {
+        if (cc === 'mealplan') continue;
+        const kids = db.prepare(`SELECT r.coll, r.id, r.owner, r.share,
+            (SELECT v.data FROM versions v WHERE v.coll = r.coll AND v.id = r.id ORDER BY v.rev DESC LIMIT 1) AS kept
+          FROM records r WHERE r.coll = ? AND r.deleted = 1 AND r.updated BETWEEN ? AND ?`).all(cc, r.updated - 120_000, r.updated + 120_000);
+        for (const k of kids) {
+          if (!k.kept || (k.coll === coll && k.id === id)) continue;
+          let kd = null;
+          try {
+            kd = JSON.parse(open(key, k.kept, `${k.coll}/${k.id}`).toString('utf8'));
+          } catch {
+            continue;
+          }
+          if (kd?.[field] !== id) continue;
+          S.putRecord({ coll: k.coll, id: k.id, owner: k.owner, share: k.share, deleted: false, data: kd, by });
+          out.push({ c: k.coll, id: k.id });
+        }
+      }
+      return out;
     },
     pruneVersions(olderThan) {
       return db.prepare('DELETE FROM versions WHERE saved < ?').run(olderThan).changes;

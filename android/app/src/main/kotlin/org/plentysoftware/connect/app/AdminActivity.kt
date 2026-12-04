@@ -126,6 +126,7 @@ class AdminActivity : ConnectBaseActivity() {
         id == LINKS -> links()
         id.startsWith(LINK) -> link(id.removePrefix(LINK))
         id == BACKUPS -> backups()
+        id == DELETED -> deleted()
         id == MAPS -> maps()
         id == ADDRESSES -> addresses()
         id == DOWNLOAD -> download(id)
@@ -159,6 +160,7 @@ class AdminActivity : ConnectBaseActivity() {
                 s(R.string.cn_server_things), listOf(
                     SettingsRow.Page(s(R.string.cn_ha), org.fossify.commons.R.drawable.plenty_ic_home, HA),
                     SettingsRow.Page(s(R.string.cn_links), org.fossify.commons.R.drawable.plenty_ic_globe, LINKS),
+                    SettingsRow.Page(s(R.string.cn_deleted), org.fossify.commons.R.drawable.plenty_ic_bin, DELETED),
                     SettingsRow.Page(s(R.string.cn_backups), org.fossify.commons.R.drawable.plenty_ic_backup, BACKUPS),
                     SettingsRow.Page(s(R.string.cn_maps), org.fossify.commons.R.drawable.plenty_ic_globe, MAPS),
                     SettingsRow.Page(s(R.string.cn_download), org.fossify.commons.R.drawable.plenty_ic_data, DOWNLOAD),
@@ -556,6 +558,26 @@ class AdminActivity : ConnectBaseActivity() {
 
     private fun shareChoices() = listOf("private" to s(R.string.cn_share_private), "household:view" to s(R.string.cn_share_view), "household" to s(R.string.cn_share_edit))
 
+    /** Recently deleted (server 0.11.1): everything deleted in the last 30 days, each with Put back. */
+    private fun deleted(): SettingsPage {
+        val key = "/api/v1/web/deleted"
+        val l = get(key)
+        val sections = if (l == null) waiting(key) else listOf(
+            SettingsSection(null, listOf(SettingsRow.Note(s(R.string.cn_deleted_info)))),
+            SettingsSection(null, l.list("items").map { it2 ->
+                val name = it2.str("name") ?: "?"
+                val by = it2.str("by")?.let { s(R.string.cn_deleted_by, it) } ?: ""
+                val old = if (it2.bool("oldInstall")) " · " + s(R.string.cn_deleted_old) else ""
+                SettingsRow.Action(name, "${it2.str("kind") ?: ""} · ${it2.str("owner") ?: ""} · ${s(R.string.cn_deleted_when, ago(it2.long("deleted")))}$by$old") { a ->
+                    PlentyDialogs.show(a, s(R.string.cn_deleted_back), s(R.string.cn_deleted_back_sure, name), s(R.string.cn_deleted_back), {
+                        change("POST", "/api/v1/web/deleted/restore", Api.obj("c" to (it2.str("c") ?: ""), "id" to (it2.str("id") ?: "")), reload = listOf(key))
+                    }, s(org.fossify.commons.R.string.cancel))
+                }
+            }.ifEmpty { listOf(SettingsRow.Note(s(R.string.cn_deleted_none))) }),
+        )
+        return SettingsPage(DELETED, s(R.string.cn_deleted), org.fossify.commons.R.drawable.plenty_ic_bin, s(R.string.cn_deleted_desc), sections)
+    }
+
     private fun house(coll: String): SettingsPage {
         val key = "/api/v1/web/list/$coll"
         val l = get(key)
@@ -884,6 +906,7 @@ class AdminActivity : ConnectBaseActivity() {
         const val PEOPLE = "people"
         const val PERSON = "person:"
         const val BIN = "bin"
+        const val DELETED = "deleted"
         const val BIN_PERSON = "binperson:"
         const val PHONES = "phones"
         const val PHONE = "phone:"

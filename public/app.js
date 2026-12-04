@@ -145,7 +145,7 @@ const state = { about: null, overview: null };
 const TABS = [
   ['overview', 'Overview'], ['users', 'Users'], ['calls', 'Calls'], ['messages', 'Messages'], ['contacts', 'Contacts'],
   ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['recipes', 'Recipes'], ['maps', 'Maps'],
-  ['home-assistant', 'Home Assistant'], ['music', 'Music'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
+  ['home-assistant', 'Home Assistant'], ['music', 'Music'], ['deleted', 'Recently deleted'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
 ];
 const tabNow = () => {
   const t = location.hash.replace(/^#\/?/, '').split('?')[0];
@@ -692,7 +692,7 @@ async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) 
           h('button', { class: 'btn btn-small', onclick: () => itemDialog(coll, it.id) }, icon(I.edit, { size: 16 }), 'Change', h('span', { class: 'sr' }, ` ${it.label}`)),
           h('button', { class: 'btn btn-small btn-danger', onclick: async () => {
             const what = coll === 'calendars' ? ' and its events' : coll === 'todo' ? ' and its to-dos' : '';
-            if (!confirm(`Delete ${it.label}${what}? It goes from every phone.`)) return;
+            if (!confirm(`Delete ${it.label}${what}? It goes from every phone. You can put it back from Recently deleted for 30 days.`)) return;
             await act(() => api('DELETE', `/api/v1/web/items/${coll}/${it.id}`));
           } }, 'Delete', h('span', { class: 'sr' }, ` ${it.label}`))) : null);
     });
@@ -967,6 +967,26 @@ function haAccessCard(st) {
 }
 
 // ------------------------------------------------------------------ backups
+/** Recently deleted (0.11.1): everything deleted in the last 30 days, with Put back. */
+async function deletedTab() {
+  const d = await api('GET', '/api/v1/web/deleted');
+  const day = (ms) => new Date(ms).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  const groups = new Map();
+  for (const it of d.items) {
+    const k = day(it.deleted);
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(it);
+  }
+  const sub = `Anything deleted from a phone or this page is kept here for ${d.days} days, then it goes for good. Put back brings it back on every phone it was on (with its calendar, list or folder, if that was deleted too).`;
+  if (!d.items.length) return [card('Recently deleted', h('p', { class: 'empty' }, `Nothing deleted in the last ${d.days} days.`), { sub })];
+  return [...groups].map(([k, items], i) => card(i ? k : `Recently deleted · ${k}`, items.map((it) => h('div', { class: 'item' },
+    h('div', { class: 'grow' }, h('span', { class: 'name' }, it.name, it.oldInstall ? h('span', { class: 'badge' }, 'OLD INSTALL') : null), h('span', { class: 'muted' }, it.oldInstall ? `${it.kind} · an old install's copy, so it may be on your phone already` : it.kind)),
+    h('div', { class: 'grow' }, h('span', {}, it.owner), h('span', { class: 'muted' }, `deleted ${ago(it.deleted)}${it.by ? ` by ${it.by}` : ''}`)),
+    h('div', { class: 'actions' }, h('button', { class: 'btn btn-small btn-primary', onclick: async () => {
+      await act(() => api('POST', '/api/v1/web/deleted/restore', { c: it.c, id: it.id }));
+    } }, 'Put back', h('span', { class: 'sr' }, ` ${it.name}`))))), i ? {} : { sub }));
+}
+
 async function backupsTab() {
   const b = await api('GET', '/api/v1/web/backups');
   const keep = h('select', { id: 'keep', 'aria-label': 'Keep server backups for' }, b.choices.map((m) => h('option', { value: m, selected: m === b.keepMonths ? true : null }, m ? `${m} month${m > 1 ? 's' : ''}` : 'Until deleted')));
@@ -1207,6 +1227,7 @@ async function route() {
     case 'maps': content = await mapsTab(); break;
     case 'home-assistant': content = await haTab(); break;
     case 'music': content = await musicTab(); break;
+    case 'deleted': content = await deletedTab(); break;
     case 'backups': content = await backupsTab(); break;
     case 'download': content = downloadTab(); break;
     case 'settings': content = settingsTab(); break;

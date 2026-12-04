@@ -254,4 +254,14 @@
     <string name="cn_ha_new_users">New people get access</string>
     <string name="cn_link_who">Who sees it</string>
     <string name="cn_link_who_info">Everyone in the household, or just the people you pick. It\'s always view only: its events come from the website.</string>
+    <!-- Recently deleted (server 0.11.1) -->
+    <string name="cn_deleted">Recently deleted</string>
+    <string name="cn_deleted_desc">Things deleted in the last 30 days, on every phone and the web page</string>
+    <string name="cn_deleted_info">Anything deleted from a phone or the web page is kept here for 30 days, then it goes for good. Put back brings it back on every phone it was on, with its calendar, list or folder if that went too.</string>
+    <string name="cn_deleted_none">Nothing deleted in the last 30 days.</string>
+    <string name="cn_deleted_when">deleted %1$s</string>
+    <string name="cn_deleted_by">" by %1$s"</string>
+    <string name="cn_deleted_old">an old install\'s copy, so it may be on your phone already</string>
+    <string name="cn_deleted_back">Put back</string>
+    <string name="cn_deleted_back_sure">Put %1$s back on every phone it was on?</string>
 </resources>

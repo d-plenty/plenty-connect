@@ -245,3 +245,70 @@ test('a reinstall that joined on 0.10 (two devices for one app on one phone) is 
   assert.deepEqual(h.restore.map((x) => [x.prefix, x.replaced, x.samePhone]), [[old.pre(), true, true]]);
   assert.equal((await old.call('GET', '/api/v1/hello?app=maps')).json.error, 'replaced');
 });
+
+test('0.11.1: anything deleted is kept for 30 days and can be put back from the web page', async () => {
+  const ph = await join({ app: 'clock', group: 'android-id-kept-xyz' });
+  const pre = ph.pre();
+  // an alarm (no history of its own), a calendar with an event, and a calendar link event (not kept)
+  await send(ph, [
+    { c: 'alarms', id: 'alarm-uuid-1', base: 0, data: { kind: 'alarm', hour: 5, minute: 45, label: 'Work' } },
+    { c: 'calendars', id: `${pre}c1`, base: 0, data: { name: 'Leave', kind: 'own' } },
+    { c: 'events', id: `${pre}e1`, base: 0, data: { calendar: `${pre}c1`, title: 'Holidays' } },
+  ]);
+  const cur = live(await pull(ph, 'alarms,calendars,events'));
+  const rev = (id) => cur.find((c) => c.id === id).rev;
+  // deleted by the phone, the ordinary way (base = its rev, no conflict)
+  const res = await send(ph, [
+    { c: 'events', id: `${pre}e1`, base: rev(`${pre}e1`), deleted: true },
+    { c: 'calendars', id: `${pre}c1`, base: rev(`${pre}c1`), deleted: true },
+    { c: 'alarms', id: 'alarm-uuid-1', base: rev('alarm-uuid-1'), deleted: true },
+  ]);
+  assert.ok(res.every((r) => r.ok), JSON.stringify(res));
+  const list = (await web('GET', '/api/v1/web/deleted')).json;
+  assert.equal(list.days, 30);
+  const names = list.items.map((i) => `${i.c}:${i.name}`);
+  for (const n of ['alarms:Work', 'calendars:Leave', 'events:Holidays']) assert.ok(names.includes(n), `${n} in ${names}`);
+  assert.equal(list.items.find((i) => i.c === 'alarms').by, 'Pixel 8 (clock)');
+  // putting the event back brings its calendar back too
+  const back = (await web('POST', '/api/v1/web/deleted/restore', { c: 'events', id: `${pre}e1` })).json;
+  assert.deepEqual(back.back.map((b) => b.c), ['calendars', 'events']);
+  const after = live(await pull(ph, 'alarms,calendars,events'));
+  assert.equal(after.find((c) => c.id === `${pre}e1`).data.title, 'Holidays');
+  assert.equal(after.find((c) => c.id === `${pre}c1`).data.name, 'Leave');
+  assert.ok((await web('POST', '/api/v1/web/deleted/restore', { c: 'alarms', id: 'alarm-uuid-1' })).json.ok);
+  assert.equal(live(await pull(ph, 'alarms')).find((c) => c.id === 'alarm-uuid-1').data.label, 'Work');
+  // gone from the list once back; something never kept says so
+  assert.ok(!(await web('GET', '/api/v1/web/deleted')).json.items.some((i) => i.id === 'alarm-uuid-1'));
+  assert.equal((await web('POST', '/api/v1/web/deleted/restore', { c: 'alarms', id: 'never-was' })).status, 404);
+});
+
+test('0.11.1: written over by another phone keeps the old copy; ordinary edits from the same phone don\'t pile up', async () => {
+  const a = await join({ app: 'todo', group: 'android-id-over-a' });
+  const b = await join({ app: 'todo', group: 'android-id-over-b' });
+  await send(a, [{ c: 'todo', id: 'item-1', base: 0, data: { title: 'Milk' } }]);
+  let r = live(await pull(a, 'todo')).find((c) => c.id === 'item-1').rev;
+  await send(a, [{ c: 'todo', id: 'item-1', base: r, data: { title: 'Milk x2' } }]);
+  r = live(await pull(a, 'todo')).find((c) => c.id === 'item-1').rev;
+  // another phone's copy goes over it
+  await send(b, [{ c: 'todo', id: 'item-1', base: r, data: { title: 'Bread' } }]);
+  const h = (await a.call('GET', '/api/v1/history/todo/item-1')).json;
+  const kept = JSON.stringify(h);
+  assert.ok(kept.includes('Milk x2'), kept);
+  assert.ok(!kept.includes('"Milk"'), 'the same phone changing its own thing keeps no copy');
+});
+
+test('0.11.1: putting back a list brings back the to-dos that were deleted with it', async () => {
+  const ph = await join({ app: 'todo', group: 'android-id-list-back' });
+  const pre = ph.pre();
+  await send(ph, [
+    { c: 'todo', id: `${pre}L`, base: 0, data: { kind: 'list', name: 'Hardware' } },
+    { c: 'todo', id: `${pre}1`, base: 0, data: { listId: `${pre}L`, title: 'Screws' } },
+    { c: 'todo', id: `${pre}2`, base: 0, data: { listId: `${pre}L`, title: 'Paint' } },
+  ]);
+  const cur = live(await pull(ph, 'todo'));
+  const rev = (id) => cur.find((c) => c.id === id).rev;
+  await send(ph, [`${pre}1`, `${pre}2`, `${pre}L`].map((id) => ({ c: 'todo', id, base: rev(id), deleted: true })));
+  const back = (await web('POST', '/api/v1/web/deleted/restore', { c: 'todo', id: `${pre}L` })).json.back;
+  assert.deepEqual(back.map((b) => b.id).sort(), [`${pre}1`, `${pre}2`, `${pre}L`].sort());
+  assert.deepEqual(live(await pull(ph, 'todo')).filter((c) => c.id.startsWith(pre)).map((c) => c.data.title ?? c.data.name).sort(), ['Hardware', 'Paint', 'Screws']);
+});

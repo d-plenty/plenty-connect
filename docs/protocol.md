@@ -239,3 +239,12 @@ POST /api/v1/move  { moves: [{ c, from, to }] }        (max 1000)
 - If `to` is already there (the app made the same thing again before restoring, like the default "Local calendar"),
   the two are **merged**: `from` goes (its copy is kept in `to`'s versions), and what was inside it moves to `to`.
 - Every phone that could see `from` is told it's deleted, and gets `to` as a new record.
+
+## Nothing goes for good straight away (0.11.1)
+
+The server keeps a copy, for 30 days, of anything that's **deleted** (from any app, the web page or Home Assistant)
+and of anything **written over by another phone or person** (a reinstall sending its own over the old install's,
+a change that won over someone else's). Notes keep every change, as before. Ordinary changes a phone makes to its
+own things aren't copied, and calendar link events aren't kept (they're fetched again from the link). Files a
+deleted thing used (photos, recordings) wait 30 days too. The copies are in Recently deleted on the web page and in
+the Plenty Connect app (Run the server), with Put back. A person deleted from the recycle bin goes with their copies.
