@@ -21,6 +21,7 @@
   <a href="#run-it">Run it</a> ·
   <a href="#what-it-does">What it does</a> ·
   <a href="#develop">Develop</a> ·
+  <a href="docs/guide.md">Guide</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="SECURITY.md">Security</a> ·
   <a href="https://apps.plentysoftware.org/connect/">Website</a> ·
@@ -161,6 +162,82 @@ button, then **Link for any calendar app**. For the link to work away from home,
 address (Settings on the web page) to one people outside your house can reach, like a domain behind Cloudflare Tunnel.
 
 Every app works fully without a server; Plenty Connect is optional.
+
+## Help
+
+The full **[Plenty Connect guide](docs/guide.md)** covers everything step by step: setting it up, people and admins, passphrases, phones, sharing, backups, updates, Home Assistant, getting to it away from home and fixing problems. The usual questions:
+
+<details>
+<summary><b>What do I need to run it?</b></summary>
+
+Any computer that can run Docker and stays on: a NAS (TrueNAS, Unraid, Synology, QNAP), a mini PC, a Raspberry Pi 4 or 5, or an old laptop. It's light: a little memory, and disk space for your things and backups.
+
+</details>
+
+<details>
+<summary><b>How do I set it up the first time?</b></summary>
+
+Start the container, open `http://<server>:8787`, and enter the **setup code** from the container's log. Then name your household and set your own passphrase: you're the first admin.
+
+</details>
+
+<details>
+<summary><b>How do I add people and phones?</b></summary>
+
+On the web page (or in the Plenty Connect app as an admin): **Users › Add a person**, then **Add a device** for them. The new phone scans the QR code in the Plenty Connect app (or any Plenty app) within 15 minutes.
+
+</details>
+
+<details>
+<summary><b>How do I make someone an admin?</b></summary>
+
+Open them under **Users** and turn on **Admin**. Admins can open the web page and change everything; someone always has to be an admin. Give them a passphrase there too, or they can sign in by scanning the web page's code with the Plenty Connect app.
+
+</details>
+
+<details>
+<summary><b>Someone forgot their passphrase</b></summary>
+
+Any admin can set a new one: **Users ›** the person **› Passphrase for the web page** (it signs them out of every browser). If you're an admin and forgot your own, set a new one in the Plenty Connect app (**Run the server › Your passphrase**): your phone proves it's you, so the old one isn't needed. People who aren't admins don't need a passphrase at all: their phones sync with their own keys.
+
+</details>
+
+<details>
+<summary><b>I lost a phone</b></summary>
+
+On the web page, **Users ›** the person **›** that phone **› Remove from the server**. Every Plenty app on it stops syncing straight away. What it already synced stays on the server, ready for the new phone.
+
+</details>
+
+<details>
+<summary><b>How do I back it up, and put a backup back?</b></summary>
+
+It backs itself up every night, kept as long as you choose (**Backups**). Tap a backup to put the server back to that night (changes since are set aside, not deleted). **Also keep `data/keys.json` safe**, somewhere off the server: without it, the data and backups can't be read.
+
+</details>
+
+<details>
+<summary><b>How do I update it?</b></summary>
+
+With the updater container added (see the README), tap **Update** on the web page's Settings or in the Plenty Connect app. Without it: pull the newest image and restart (Dockge: **Update**).
+
+</details>
+
+<details>
+<summary><b>How do phones reach it away from home?</b></summary>
+
+Give it an **away address** (Settings): a Cloudflare Tunnel, your own reverse proxy with a certificate, or Tailscale. Phones try home first, then away. Behind Cloudflare, set `PLENTY_TRUST_PROXY: "cloudflare"`.
+
+</details>
+
+<details>
+<summary><b>How do I connect Home Assistant?</b></summary>
+
+In Home Assistant, make a long-lived access token (your profile › Security). On the web page or Connect app, **Home Assistant › Connect Home Assistant**, with its address and the token. Then choose who gets its to-do lists and calendars.
+
+</details>
+
+Still stuck? [Open an issue](https://github.com/plentysoftware/plenty-connect/issues/new) or email [support@plentysoftware.org](mailto:support@plentysoftware.org).
 
 ## Develop
 
