@@ -1,6 +1,6 @@
 // "Download your data" on the web page: each kind of data in a file other apps can open.
 //   contacts -> .vcf (vCard 3.0)      calls, todo -> .csv      events -> .ics
-//   notes    -> .zip of .md files      recordings, wallet, recipes -> .zip with their files
+//   notes    -> .zip of .md files      recordings, wallet, recipes, warranties -> .zip with their files
 //   everything else -> .json
 // The record shapes are in docs/protocol.md ("What's in a record").
 // With a password, whatever it is goes in a .zip encrypted with AES-256 (zip()).
@@ -198,7 +198,8 @@ const safePath = (p, fallback) => {
   return parts.length ? parts.join('/') : fallback;
 };
 
-export function toDownload(coll, rows, getFile = () => null) {
+/** [ownerOf]: an owner's id in words (for the spreadsheets that say whose each row is). */
+export function toDownload(coll, rows, getFile = () => null, ownerOf = (o) => o) {
   switch (coll) {
     case 'contacts':
       return vcf(rows);
@@ -275,6 +276,49 @@ export function toDownload(coll, rows, getFile = () => null) {
         list.push(entry);
       }
       files.push({ name: 'recipes.json', bytes: Buffer.from(JSON.stringify({ app: 'Plenty Recipes', recipes: list }, null, 2)) });
+      return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
+    }
+    case 'warranties': {
+      // Plenty Warranty's own backup (warranties.json and files/, which the app reads back in), and a spreadsheet in
+      // Warracker's columns (warranties.csv, which Warracker reads in). The household's reminder settings and people's
+      // own reminder settings are kept on the server too, but aren't warranties: they're left out.
+      const list = rows.filter((r) => (r.data.kind ?? 'warranty') === 'warranty');
+      const files = [];
+      const done = new Set();
+      const ext = (a) => {
+        const fromName = String(a.name ?? '').split('.').pop().toLowerCase();
+        if (/^[a-z0-9]{1,5}$/.test(fromName) && String(a.name).includes('.')) return fromName;
+        return { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf', 'text/plain': 'txt' }[a.mime] ?? 'bin';
+      };
+      const take = (a) => {
+        const path = `files/${String(a.id ?? '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 36) || 'file'}.${ext(a)}`;
+        const out = { ...a, path };
+        delete out.hash;
+        if (!done.has(path) && typeof a.hash === 'string') {
+          const f = getFile(a.hash);
+          if (f) {
+            files.push({ name: path, bytes: f.bytes });
+            done.add(path);
+          }
+        }
+        return out;
+      };
+      const out = list.map(({ id, share, data: w }) => ({
+        ...w, id, share,
+        files: (Array.isArray(w.files) ? w.files : []).map(take),
+        claims: (Array.isArray(w.claims) ? w.claims : []).map((c) => ({ ...c, files: (Array.isArray(c.files) ? c.files : []).map(take) })),
+      }));
+      files.push({ name: 'warranties.json', bytes: Buffer.from(JSON.stringify({ app: 'warranty', version: 1, warranties: out }, null, 2)) });
+      const list2 = (v) => (Array.isArray(v) ? (v.some((x) => String(x).includes(',')) ? JSON.stringify(v) : v.join(',')) : '');
+      const yes = (b) => (b ? 'TRUE' : 'FALSE');
+      const head = ['ProductName', 'PurchaseDate', 'WarrantyDurationYears', 'WarrantyDurationMonths', 'WarrantyDurationDays', 'ExpirationDate', 'IsLifetime',
+        'PurchasePrice', 'SerialNumber', 'ProductURL', 'Vendor', 'Tags', 'Notes', 'Currency', 'ModelNumber', 'WarrantyType', 'Brand', 'Category', 'Archived', 'Owner'];
+      const sheet = list.map(({ owner, data: w }) => [
+        w.name, w.purchaseDate, w.lifetime ? '' : w.years ?? 0, w.lifetime ? '' : w.months ?? 0, w.lifetime ? '' : w.days ?? 0,
+        w.expires === 'lifetime' ? '' : w.expires ?? '', yes(w.lifetime), typeof w.price === 'number' ? w.price.toFixed(2) : '',
+        list2(w.serials), w.url, w.vendor, list2(w.tags), w.notes, w.currency, w.model, w.type, w.brand, w.category, yes(w.archived), ownerOf(owner),
+      ]);
+      files.push({ name: 'warranties.csv', bytes: Buffer.from(csv(head, sheet)) });
       return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
     }
     default:

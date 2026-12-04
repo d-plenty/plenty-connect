@@ -92,8 +92,8 @@ const ago = (ms) => {
   return new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 };
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
-const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder', wallet: 'Plenty Wallet', recipes: 'Plenty Recipes' };
-const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file', recordings: '.zip of the audio', wallet: '.zip with photos and passes', recipes: '.zip with photos', mealplan: '.json file' };
+const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder', wallet: 'Plenty Wallet', recipes: 'Plenty Recipes', warranty: 'Plenty Warranty' };
+const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file', recordings: '.zip of the audio', wallet: '.zip with photos and passes', recipes: '.zip with photos', mealplan: '.json file', warranties: '.zip with receipts and a spreadsheet' };
 
 // ------------------------------------------------------------------ accessibility and look (this browser only)
 const PREF_KEY = 'plenty-connect-look';
@@ -144,7 +144,7 @@ async function api(method, path, body) {
 const state = { about: null, overview: null };
 const TABS = [
   ['overview', 'Overview'], ['users', 'Users'], ['calls', 'Calls'], ['messages', 'Messages'], ['contacts', 'Contacts'],
-  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['recipes', 'Recipes'], ['maps', 'Maps'],
+  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['recipes', 'Recipes'], ['warranties', 'Warranties'], ['maps', 'Maps'],
   ['home-assistant', 'Home Assistant'], ['music', 'Music'], ['deleted', 'Recently deleted'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
 ];
 const tabNow = () => {
@@ -960,6 +960,75 @@ function settingsTab() {
 
 // ------------------------------------------------------------------ Home Assistant
 const switchBtn = (labelId, on, onclick) => h('button', { class: 'btn btn-small', role: 'switch', 'aria-checked': String(on), 'aria-labelledby': labelId, onclick }, on ? 'On' : 'Off');
+// ------------------------------------------------------------------ Plenty Warranty
+/** Everyone's warranties (what they share with the household or keep to themselves, as admins see them), and when
+ * reminders come for everyone until each person picks their own. */
+async function warrantiesTab() {
+  let items = [];
+  let d = null;
+  try {
+    items = (await api('GET', '/api/v1/web/list/warranties')).items.filter((it) => (it.kind ?? 'warranty') === 'warranty');
+    d = (await api('GET', '/api/v1/web/warranty-defaults')).defaults;
+  } catch (e) {
+    return [message('error', e.message)];
+  }
+  const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const today = day(0);
+  const soon = day(d.soonDays);
+  const stateOf = (it) => (it.archived ? 'Archived' : it.ends === 'lifetime' ? 'For life' : !it.ends ? 'No end date' : it.ends < today ? 'Ended' : it.ends <= soon ? 'Ending soon' : 'Covered');
+  const order = { 'Ending soon': 0, Covered: 1, 'For life': 2, 'No end date': 3, Ended: 4, Archived: 5 };
+  const show = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  items.sort((a, b) => order[stateOf(a)] - order[stateOf(b)] || String(a.ends || '9').localeCompare(String(b.ends || '9')) || a.label.localeCompare(b.label));
+  const rows = items.map((it) => {
+    const st = stateOf(it);
+    const line = [it.vendor, it.ends && it.ends !== 'lifetime' ? `${it.ends < today ? 'ended' : 'ends'} ${show(it.ends)}` : null,
+      it.files ? `${it.files} file${it.files === 1 ? '' : 's'}` : null, it.openClaims ? `${it.openClaims} open claim${it.openClaims === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
+    return h('div', { class: 'item' },
+      h('div', { class: 'grow' },
+        h('span', { class: 'name' }, it.label || '(no name)', h('span', { class: 'badge' }, st.toUpperCase())),
+        line ? h('span', { class: 'muted' }, line) : null),
+      h('div', { class: 'grow' }, h('span', {}, it.share), h('span', { class: 'muted' }, `${it.owner}${phoneWords(it)} · changed ${ago(it.updated)}`)));
+  });
+  const n = (k) => items.filter((it) => stateOf(it) === k).length;
+  const list = card('Warranties', rows.length ? rows : h('p', { class: 'empty' }, 'No warranties yet. They show up once Plenty Warranty syncs.'), {
+    sub: rows.length ? `${n('Covered') + n('For life')} covered, ${n('Ending soon')} ending soon, ${n('Ended')} ended. Receipts, photos and claims are kept with each one; Download data has them all.` : 'From Plenty Warranty, with their receipts, photos and claims.',
+  });
+
+  // when reminders come, for everyone (each person can still pick their own in the app)
+  const err = h('div');
+  const days = [90, 60, 30, 14, 7, 3, 1, 0];
+  const checks = days.map((v) => h('label', { class: 'setting' }, h('input', { type: 'checkbox', name: `d${v}`, checked: d.remind.includes(v) ? true : null }), ` ${v === 0 ? 'On the day it ends' : `${v} day${v === 1 ? '' : 's'} before`}`));
+  const select = (label, name, opts, val) => {
+    const id = `wd-${name}`;
+    return h('div', { class: 'setting' }, h('label', { class: 'grow name', for: id }, label),
+      h('select', { id, name }, opts.map(([v, t]) => h('option', { value: v, selected: String(v) === String(val) ? true : null }, t))));
+  };
+  const hours = Array.from({ length: 16 }, (_, i) => i + 6).map((x) => [x, new Date(2000, 0, 1, x).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })]);
+  const f = h('form', { class: 'card-body', novalidate: true },
+    h('fieldset', { class: 'plain' }, h('legend', { class: 'name' }, 'Remind people'), checks),
+    select('At about', 'hour', hours, d.hour),
+    select('"Ending soon" means', 'soonDays', [7, 14, 30, 60, 90].map((x) => [x, `${x} days or less`]), d.soonDays),
+    h('label', { class: 'setting' }, h('input', { type: 'checkbox', name: 'expired', checked: d.expired ? true : null }), ' A reminder on the day a warranty ends'),
+    select('Nudge about open claims', 'claimDays', [[0, 'Never'], [7, 'Every 7 days'], [14, 'Every 14 days'], [30, 'Every 30 days']], d.claimDays),
+    select('New warranties go', 'newPlace', [['private', 'To the person who adds them'], ['household', 'To the household']], d.newPlace),
+    err, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save for everyone')));
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      remind: days.filter((v) => f[`d${v}`].checked), hour: Number(f.hour.value), soonDays: Number(f.soonDays.value),
+      expired: f.expired.checked, claimDays: Number(f.claimDays.value), newPlace: f.newPlace.value,
+    };
+    try {
+      await api('PUT', '/api/v1/web/warranty-defaults', body);
+      err.replaceChildren(message('good', 'Saved. Phones pick it up at their next sync.'));
+    } catch (ex) {
+      err.replaceChildren(message('error', ex.message));
+    }
+  });
+  const defaults = card('Reminders for everyone', f, { sub: 'When Plenty Warranty reminds people before their warranties end, until they pick their own in the app (Settings › Notification settings). Admins can change these in the app too.' });
+  return [list, defaults];
+}
+
 async function haTab() {
   const st = await api('GET', '/api/v1/web/ha');
   if (!st.connected) {
@@ -1312,6 +1381,7 @@ async function route() {
     case 'notes': content = await listTab('Notes', [['notes', 'Notes on this server']], { make: 'notes', sub: 'Household notes are in a Household folder in Plenty Notes. Locked notes stay locked here.', emptyText: 'No notes yet. Tap New note, or they show up once Plenty Notes syncs.', groupWord: 'Folder' }); break;
     case 'todo': content = await todoTab(); break;
     case 'recipes': content = await listTab('Recipes', [['recipes', 'Recipes on this server'], ['mealplan', 'Meal plan']], { sub: 'Recipes from Plenty Recipes, and the meals on everyone\'s plan. Photos are kept with each recipe.', emptyText: 'Nothing yet. It shows up once Plenty Recipes syncs.' }); break;
+    case 'warranties': content = await warrantiesTab(); break;
     case 'maps': content = await mapsTab(); break;
     case 'home-assistant': content = await haTab(); break;
     case 'music': content = await musicTab(); break;

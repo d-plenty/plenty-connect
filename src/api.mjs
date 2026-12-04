@@ -14,7 +14,7 @@ import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 import { makeTwoStep, twoStepOf } from './twostep.mjs';
 
-export const VERSION = '0.13.0';
+export const VERSION = '0.14.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -970,6 +970,31 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     S.putRecord({ coll: m[1], id: r.id, owner: HOUSEHOLD, share: r.share, deleted: true, data: null, by: dev?.id ?? 'web' });
     return { ok: true, removed: n };
   });
+  // ---------------------------------------------------------------- Plenty Warranty: the household's reminder settings
+  /**
+   * When everyone's warranty reminders come, until each person picks their own: set by an admin here or in Plenty
+   * Warranty. One record for the household (id below), everyone can see it, only admins change it.
+   */
+  const WARRANTY_DEFAULTS = 'household.warranty-defaults';
+  const warrantyDefaults = (b = {}) => {
+    const int = (v, lo, hi, d) => (Number.isInteger(Number(v)) && Number(v) >= lo && Number(v) <= hi ? Number(v) : d);
+    const remind = Array.isArray(b.remind) ? [...new Set(b.remind.map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 365))].sort((x, y) => y - x).slice(0, 6) : [30, 7];
+    return {
+      kind: 'defaults', name: 'Reminder settings for everyone', remind,
+      hour: int(b.hour, 0, 23, 9), soonDays: int(b.soonDays, 1, 365, 30), expired: b.expired !== false,
+      claimDays: int(b.claimDays, 0, 365, 14), newPlace: b.newPlace === 'household' ? 'household' : 'private',
+    };
+  };
+  on('GET', '/api/v1/web/warranty-defaults', 'web', () => {
+    const r = S.getRecord('warranties', WARRANTY_DEFAULTS);
+    return { defaults: warrantyDefaults(r && !r.deleted ? S.readData(r) : {}), set: !!(r && !r.deleted) };
+  });
+  on('PUT', '/api/v1/web/warranty-defaults', 'web', ({ body, dev }) => {
+    const data = warrantyDefaults(body);
+    const rev = S.putRecord({ coll: 'warranties', id: WARRANTY_DEFAULTS, owner: HOUSEHOLD, share: 'household:view', deleted: false, data, by: dev?.id ?? 'web' });
+    return { defaults: data, rev };
+  });
+
   /** Who can be picked to share with, and the words for each choice (the same everywhere). */
   on('GET', '/api/v1/web/shares', 'web', () => ({
     people: active().map(personOut),
@@ -1275,6 +1300,14 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
         shareRaw: r.share,
         view: s.view,
         updated: r.updated,
+        // a warranty: where it's from, when it ends, how many files and open claims (never what's in them)
+        ...(coll === 'warranties' ? {
+          vendor: String(r.data.vendor ?? '').slice(0, 120),
+          ends: typeof r.data.expires === 'string' && /^(\d{4}-\d{2}-\d{2}|lifetime)$/.test(r.data.expires) ? r.data.expires : '',
+          archived: !!r.data.archived,
+          files: Array.isArray(r.data.files) ? r.data.files.length : 0,
+          openClaims: Array.isArray(r.data.claims) ? r.data.claims.filter((c) => c && (c.status === 'Submitted' || c.status === 'In Progress')).length : 0,
+        } : {}),
       };
     });
     return { items };
@@ -1382,7 +1415,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     // Music keeps song finds and requests on the server, not as records
     const out = coll === 'music'
       ? { bytes: Buffer.from(JSON.stringify(music?.personData?.(person) ?? {}, null, 2)), type: 'application/json', ext: 'json' }
-      : toDownload(coll, S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person), (h) => S.getFile(h));
+      : toDownload(coll, S.allVisible(person === '*' ? '*' : person, coll).filter((r) => person === '*' || r.owner === person), (h) => S.getFile(h), (o) => ownerName(o));
     const name = `plenty-${coll}-${new Date(now()).toISOString().slice(0, 10)}.${out.ext}`;
     S.note('downloaded', { coll, person, by: me?.id ?? null, password: !!password });
     if (!password) return { $file: out.bytes, type: out.type, name };

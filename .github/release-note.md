@@ -1,7 +1,7 @@
-**Two-step sign-in for the web page** (recommended, off until you turn it on). Signing in with your name and passphrase can also need a yes in the Plenty Connect app, like GitHub: the page shows a two-digit number, the app shows three, and you tap the same one. Picking another, or **No, block it**, blocks the sign-in. Turn it on under **Settings › Sign-in and security** on the web page, or **Run the server › Sign-in and security** in the app. It asks away from home (https) and, if you tick it, at home (http) too. Phones keep syncing as they are.
+**Plenty Warranty.** Warranties now sync through Plenty Connect, with their receipts, photos, manuals and claims. Keep one to yourself, share it with the household, or with some people, each able to change it or only see it. Files go up once and come down to every phone that can see them.
 
-**Locked out? A recovery code.** If nobody can sign in (the only admin forgot their passphrase, or lost the phone that says yes), run `docker exec plenty-connect touch /data/reset-passphrase` on the server. Within a minute the log shows a one-time **RECOVERY CODE**: on the sign-in page, tap **Forgot your passphrase?** and use it to set a new passphrase, and turn two-step off if you need to.
+**Reminders for everyone.** The new **Warranties** tab on the web page lists everyone's warranties (what's covered, ending soon or ended), and its **Reminders for everyone** card sets when Plenty Warranty reminds people: how many days before a warranty ends, what time, and whether new warranties are the household's. Everyone gets these until they pick their own in the app. Admins can change them in Plenty Warranty too (Settings › Notification settings).
 
-**The guide.** Everything about running the server is now in one place: [docs/guide.md](https://github.com/plentysoftware/plenty-connect/blob/main/docs/guide.md).
+**Download data** has warranties too: one .zip with every receipt and file, a backup Plenty Warranty reads back in, and a spreadsheet in Warracker's columns.
 
-Update the server and this app together: the app says yes to sign-ins from 0.13.0.
+Update the server and this app together.

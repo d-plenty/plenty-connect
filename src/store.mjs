@@ -34,6 +34,7 @@ export const COLLECTIONS = {
   wallet: 'Wallet cards, passes and tickets',
   recipes: 'Recipes',
   mealplan: 'Meal plan',
+  warranties: 'Warranties, their receipts and claims',
 };
 /**
  * How a record is shared:
