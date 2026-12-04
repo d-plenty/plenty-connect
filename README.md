@@ -44,6 +44,7 @@ Run Plenty Connect at home, on any NAS, mini PC or old laptop with Docker, and e
 - **Share in the household**: Keep things to yourself, share with everyone (view only or can change), or with picked people. Taking a share away takes it off their phones.
 - **The Plenty Connect app**: Join once and every Plenty app on the phone joins with it. Admins run the whole server from their phone, and sign in to the web page by scanning its code.
 - **Everyone their own passphrase**: Each person has their own. Admins (you pick them) open the web page; everyone else just syncs.
+- **Two-step sign-in**: Signing in to the web page can also need a yes in the Plenty Connect app: tap the number the page shows. Off until you turn it on; then away from home, and at home too if you like. Locked out? A one-time recovery code from the server.
 - **Home Assistant**: Household to-do lists in step with Home Assistant, both ways, and Home Assistant's calendars in Plenty Calendar (two-way where Home Assistant can change them).
 - **Your data, your way**: Download contacts (.vcf), calls and lists (.csv), calendars (.ics) and notes (.md), everyone's or one person's.
 - **Nightly backups**: A copy of everything every night, kept as long as you choose, and put back from the web page or the app in a tap.
@@ -196,9 +197,16 @@ Open them under **Users** and turn on **Admin**. Admins can open the web page an
 </details>
 
 <details>
-<summary><b>Someone forgot their passphrase</b></summary>
+<summary><b>Someone forgot their passphrase, or nobody can sign in</b></summary>
 
-Any admin can set a new one: **Users ›** the person **› Passphrase for the web page** (it signs them out of every browser). If you're an admin and forgot your own, set a new one in the Plenty Connect app (**Run the server › Your passphrase**): your phone proves it's you, so the old one isn't needed. People who aren't admins don't need a passphrase at all: their phones sync with their own keys.
+Any admin can set a new one: **Users ›** the person **› Passphrase** (it signs them out of every browser). An admin who forgot their own can set a new one in the Plenty Connect app (**Run the server › Your passphrase**): the phone proves it's them. **Nobody can sign in?** On the server, run `docker exec plenty-connect touch /data/reset-passphrase`. Within a minute the log shows a one-time **RECOVERY CODE**: on the sign-in page, tap **Forgot your passphrase?** and use it to set a new passphrase (and turn two-step sign-in off, if you've lost your phone).
+
+</details>
+
+<details>
+<summary><b>What is two-step sign-in?</b></summary>
+
+A yes on your phone when you sign in to the web page, like GitHub: the page shows a number, and you tap the same one in the Plenty Connect app. Turn it on under **Settings › Sign-in and security**. It's off until you do, and then asks away from home (https) but not at home (http) unless you tick that too. Only the web page uses it: phones keep syncing as they are.
 
 </details>
 

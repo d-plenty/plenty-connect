@@ -72,6 +72,7 @@ class MainActivity : ConnectBaseActivity() {
         }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
+        TwoStep.reset()
         // first open: the same welcome as every Plenty app (its last step is joining the server)
         org.plentysoftware.welcome.PlentyWelcome.maybeShow(this)
     }
@@ -267,5 +268,18 @@ abstract class ConnectBaseActivity : BaseSimpleActivity() {
     override fun getAppIconIDs() = arrayListOf(R.mipmap.ic_launcher)
     override fun getAppLauncherName() = getString(R.string.app_launcher_name)
     override fun getRepositoryName() = null
+
+    /** Whether this screen asks about two-step sign-ins while it's open (the see-through sign-in screen doesn't). */
+    protected open val asksTwoStep = true
+
+    override fun onResume() {
+        super.onResume()
+        if (asksTwoStep) TwoStep.resumed(this)
+    }
+
+    override fun onPause() {
+        TwoStep.paused(this)
+        super.onPause()
+    }
 }
 

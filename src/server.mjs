@@ -2,7 +2,7 @@
 //   PORT (8787)  DATA_DIR (/data)  PLENTY_DATA_KEY_FILE (optional, keeps the data key off the data disk)
 
 import { createServer } from 'node:http';
-import { readFileSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, existsSync, statSync, unlinkSync } from 'node:fs';
 import { join, extname, normalize, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
@@ -69,12 +69,27 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   // PLENTY_REQUIRE_ENCRYPTION=1: phones must use the encrypted link for everything (every app since 0.2.0 does).
   const requireEncryption = /^(1|true|yes)$/i.test(String(env.PLENTY_REQUIRE_ENCRYPTION ?? ''));
   if (!S.house()) log(`plenty-connect: not set up yet. Open the web page and use this setup code: ${S.setupCode()}`);
+  // Locked out? `docker exec plenty-connect touch /data/reset-passphrase`: within a minute (or at the next start) a
+  // one-time recovery code goes to the log, for setting a new passphrase from the web page's sign-in screen.
+  const resetFile = join(dataDir, 'reset-passphrase');
+  const checkReset = () => {
+    if (!existsSync(resetFile) || !S.house()) return;
+    try {
+      unlinkSync(resetFile);
+    } catch {
+      return log('plenty-connect: found reset-passphrase but could not remove it, so no recovery code was made. Check the data folder\'s permissions.');
+    }
+    const code = handle.startRecovery();
+    log(`plenty-connect: RECOVERY CODE ${code} (good for an hour, once). Open the web page, tap "Forgot your passphrase?", and use it to set a new passphrase.`);
+  };
+  checkReset();
   // Every minute: Home Assistant, calendar links when due, and the nightly backup.
   let busy = false;
   const work = async () => {
     if (busy) return;
     busy = true;
     try {
+      checkReset();
       await ha.cycle();
       await links.tick();
       backups.tick();
@@ -207,7 +222,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   });
   server.requestTimeout = 120_000;
   server.on('close', () => timer && clearInterval(timer));
-  return { server, store: S, ha, links, backups, maps, work };
+  return { server, store: S, ha, links, backups, maps, work, handle, checkReset };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === normalize(process.argv[1])) {

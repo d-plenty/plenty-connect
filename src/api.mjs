@@ -12,8 +12,9 @@ import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
 import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
+import { makeTwoStep, twoStepOf } from './twostep.mjs';
 
-export const VERSION = '0.12.0';
+export const VERSION = '0.13.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -55,6 +56,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     return xff.length ? xff[xff.length - 1] : direct;
   };
   const fails = new Map(); // ip -> { n, until }
+  const two = makeTwoStep(S, { now, HttpError, isHomeAddress });
 
   const cookieOf = (req) => {
     const m = new RegExp(`(?:^|;\\s*)${COOKIE}=([A-Za-z0-9_-]+)`).exec(String(req.headers.cookie ?? ''));
@@ -211,7 +213,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   on('GET', '/api/v1/box', 'open', () => ({ serverId: S.serverId, key: S.boxKey.pub, fingerprint: fingerprint(S.boxKey.pub) }));
   on('GET', '/api/v1/about', 'open', () => {
     const h = S.house();
-    return { name: 'Plenty Connect', version: VERSION, serverId: S.serverId, setUp: !!h, house: h ? h.name : null };
+    return { name: 'Plenty Connect', version: VERSION, serverId: S.serverId, setUp: !!h, house: h ? h.name : null, recovering: two.recovering() };
   });
 
   on('POST', '/api/v1/setup', 'open', ({ body, req, res, ip }) => {
@@ -250,8 +252,64 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     }
     fails.delete(ip);
     learnAddress(req);
+    // two-step sign-in: a yes in the Plenty Connect app first (the page waits on /web/login/wait)
+    if (two.needed(ip)) return { twoStep: two.start(who, { browser: browserOf(req.headers['user-agent']), ip }) };
     newSession(res, req, who.id);
     S.note('signed-in', { ip, person: who.id });
+    return { ok: true, person: personOut(S.person(who.id)) };
+  });
+  /** The web page, waiting for the yes on the phone (it alone has the poll key). */
+  on('POST', '/api/v1/web/login/wait', 'open', ({ body, req, res, ip }) => {
+    sameOrigin(req);
+    const person = two.done(body.id, body.poll);
+    if (!person) return { waiting: true };
+    const who = S.person(person);
+    if (!who?.admin || who.gone) throw new HttpError(403, 'admin', 'Only admins can sign in to the web page.');
+    newSession(res, req, who.id);
+    S.note('signed-in', { ip, person: who.id, by: 'two-step' });
+    return { ok: true, person: personOut(who) };
+  });
+  on('POST', '/api/v1/web/login/cancel', 'open', ({ body, req }) => {
+    sameOrigin(req);
+    two.cancel(body.id, body.poll);
+    return { ok: true };
+  });
+  /** The Plenty Connect app: sign-ins waiting for this person's yes, and the answer (the number picked, or no). */
+  on('GET', '/api/v1/two-step', 'phone', ({ dev }) => ({ waiting: two.list(dev) }));
+  on('POST', '/api/v1/two-step/([A-Za-z0-9_-]{16})', 'phone', ({ m, dev, body }) => two.answer(m[1], dev, { number: body.number, no: body.no === true }));
+
+  /**
+   * Locked out (the only admin forgot their passphrase, or has two-step on and lost their phone): someone with the
+   * server itself runs `touch /data/reset-passphrase` in its container, and the server writes a one-time recovery code
+   * to its log (good for an hour). With it, they set a new passphrase for someone on the server, who becomes an admin.
+   */
+  on('POST', '/api/v1/recover', 'open', ({ body, req, res, ip }) => {
+    sameOrigin(req);
+    if (!S.house()) throw new HttpError(409, 'not-set-up', 'This server isn\'t set up yet.');
+    slowDown(ip);
+    if (!two.recovering()) throw new HttpError(409, 'not-recovering', 'There\'s no recovery code waiting. Run: docker exec plenty-connect touch /data/reset-passphrase (the code appears in the log within a minute).');
+    // the code first (without using it up), so a wrong guess learns nothing about who's on the server
+    if (!two.useRecovery(body.recoveryCode, { peek: true })) {
+      failed(ip);
+      S.note('recovery-refused', { ip });
+      throw new HttpError(403, 'recoveryCode', "That recovery code isn't right, or it was used already. It's in the server's log.");
+    }
+    const problem = passphraseProblem(body.passphrase);
+    if (problem) throw new HttpError(400, 'passphrase', problem);
+    const who = S.personByName(body.name);
+    if (!who || who.gone) throw new HttpError(404, 'name', "There's nobody on this server with that name. Use the name on the web page's Users tab.");
+    two.useRecovery(body.recoveryCode);
+    S.setPass(who.id, hashPassphrase(body.passphrase));
+    if (!who.admin) S.setAdmin(who.id, true);
+    S.dropSessionsOf(who.id);
+    if (body.twoStepOff === true) {
+      const h = S.house();
+      h.twoStep = { ...twoStepOf(h), on: false };
+      S.setHouse(h);
+    }
+    fails.delete(ip);
+    S.note('recovered', { person: who.id, ip, twoStepOff: body.twoStepOff === true });
+    newSession(res, req, who.id);
     return { ok: true, person: personOut(S.person(who.id)) };
   });
 
@@ -716,6 +774,7 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
       collections: COLLECTIONS,
       backups: h.backups,
       signInAway: !!h.signInAway,
+      twoStep: { ...twoStepOf(h), yours: two.phonesOf(me.id).length > 0, adminsWithout: active().filter((p) => p.admin && !two.phonesOf(p.id).length).map((p) => p.name) },
     };
   });
 
@@ -739,6 +798,23 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     h.away = away.value;
     S.setHouse(h);
     return { ok: true, addresses: addresses() };
+  });
+
+  /**
+   * Two-step sign-in (off until an admin turns it on): a yes in the Plenty Connect app for passphrase sign-ins, away
+   * from home (on by default once it's on) and at home (off unless ticked). Turning it on needs a phone of your own
+   * with the app, so you can't lock yourself out.
+   */
+  on('PUT', '/api/v1/web/two-step', 'web', ({ body, me }) => {
+    const h = S.house();
+    const cur = twoStepOf(h);
+    const want = { on: body.on != null ? body.on === true : cur.on, home: body.home != null ? body.home === true : cur.home, away: body.away != null ? body.away === true : cur.away };
+    if (want.on && !cur.on && !two.phonesOf(me.id).length) throw new HttpError(409, 'no-phone', 'Join the Plenty Connect app on your phone first: it\'s where you say yes.');
+    if (want.on && !want.home && !want.away) throw new HttpError(400, 'where', 'Ask at least one of: away from home, or at home.');
+    h.twoStep = want;
+    S.setHouse(h);
+    S.note('two-step', { ...want, by: me.id });
+    return { ok: true, twoStep: want };
   });
 
   /** Signing in to this page with a phone from away from home (off unless an admin turns it on). */
@@ -1324,7 +1400,9 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   });
 
   // ---------------------------------------------------------------- dispatch
-  return async function handle(req, res, url, readBody, { boxed = false, requireBox = false } = {}) {
+  handle.startRecovery = () => two.startRecovery();
+  return handle;
+  async function handle(req, res, url, readBody, { boxed = false, requireBox = false } = {}) {
     const route = routes.find((r) => r.method === req.method && r.re.test(url.pathname));
     if (!route) {
       const known = routes.some((r) => r.re.test(url.pathname));

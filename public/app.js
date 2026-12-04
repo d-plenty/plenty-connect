@@ -232,8 +232,81 @@ function loginPage() {
   welcome(`Sign in to ${state.about.house}`, 'For admins: your name and passphrase, or scan the code with the Plenty Connect app on your phone.',
     [field('Your name', 'name', { autocomplete: 'username' }),
       field('Passphrase', 'passphrase', { type: 'password', autocomplete: 'current-password' })],
-    'Sign in', (f) => api('POST', '/api/v1/web/login', { name: f.name.value, passphrase: f.passphrase.value }));
+    'Sign in', async (f) => {
+      const r = await api('POST', '/api/v1/web/login', { name: f.name.value, passphrase: f.passphrase.value });
+      if (r.twoStep) await twoStepWait(r.twoStep);
+    });
+  document.querySelector('main form')?.append(h('p', { class: 'muted forgot' }, h('a', { href: '#', onclick: (e) => {
+    e.preventDefault();
+    recoverPage();
+  } }, 'Forgot your passphrase, or can\'t say yes on your phone?')));
   phoneSignIn();
+}
+
+/** Two-step sign-in: the number to pick in the Plenty Connect app, until the phone says yes (or no, or it runs out). */
+function twoStepWait(t) {
+  return new Promise((resolve, reject) => {
+    const dlg = h('dialog', { 'aria-labelledby': 'ts-title' });
+    const left = h('span', {});
+    let stop = false;
+    const end = (fn) => {
+      stop = true;
+      dlg.close();
+      fn();
+    };
+    dlg.append(h('div', { class: 'qr-wrap' },
+      h('h2', { id: 'ts-title' }, 'Say yes on your phone'),
+      h('p', {}, 'Open the Plenty Connect app on ', h('b', {}, t.phones.join(' or ')), ', and tap this number:'),
+      h('p', { class: 'ts-number', 'aria-live': 'polite' }, t.number),
+      h('p', { class: 'muted' }, 'It asks as soon as the app is open. ', left),
+      h('div', { class: 'actions center' }, h('button', { class: 'btn btn-small', onclick: () => {
+        api('POST', '/api/v1/web/login/cancel', { id: t.id, poll: t.poll }).catch(() => {});
+        end(() => reject(new Error('Sign-in cancelled.')));
+      } }, 'Cancel'))));
+    document.body.append(dlg);
+    dlg.addEventListener('cancel', (e) => e.preventDefault());
+    dlg.showModal();
+    const poll = async () => {
+      if (stop) return;
+      left.textContent = `It runs out in ${Math.max(0, Math.round((t.expires - Date.now()) / 60000))} min.`;
+      try {
+        const r = await api('POST', '/api/v1/web/login/wait', { id: t.id, poll: t.poll });
+        if (r.ok) return end(resolve);
+      } catch (e) {
+        return end(() => reject(e));
+      }
+      setTimeout(poll, 2000);
+    };
+    setTimeout(poll, 1500);
+  });
+}
+
+/** Locked out: the recovery code from the server's log sets a new passphrase. */
+function recoverPage(tried = false) {
+  const how = h('div', { class: 'card-body' },
+    h('p', {}, 'Another admin can set a new passphrase for you (Users, then your name). Admins can also sign in by scanning the code on the sign-in page with the Plenty Connect app, and change their passphrase in the app without the old one.'),
+    h('p', {}, 'Nobody can? Whoever runs the server can make a one-time recovery code. On the server, run:'),
+    h('pre', {}, h('code', {}, 'docker exec plenty-connect touch /data/reset-passphrase')),
+    h('p', { class: 'muted' }, 'Within a minute, the server\'s log (in Dockge: the container\'s log) shows "RECOVERY CODE" with a code, good for an hour, once. Use your container\'s name if it isn\'t plenty-connect. Then come back here.'),
+    tried ? message('error', 'There\'s no recovery code waiting yet. Give it a minute after running the command, then try again.') : null,
+    h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => start() }, 'Back to sign in'), h('button', { class: 'btn btn-primary', onclick: () => recoverPage(true) }, 'I have the code')));
+  if (!state.about?.recovering) {
+    $app.replaceChildren(h('main', { id: 'main', class: 'welcome fade' },
+      h('div', { class: 'brand' }, h('span', { class: 'logo' }, logo(40, '#16804A')), h('h1', {}, 'Forgot your passphrase?')),
+      h('section', { class: 'card' }, how)));
+    api('GET', '/api/v1/about').then((a) => {
+      state.about = a;
+      if (a.recovering) recoverPage();
+    }).catch(() => {});
+    return;
+  }
+  const off = h('input', { type: 'checkbox', id: 'f-ts-off', name: 'twoStepOff' });
+  welcome('Set a new passphrase', 'With the recovery code from the server\'s log. The person becomes an admin, and every browser signed in as them is signed out.',
+    [field('Recovery code', 'recoveryCode', { autocomplete: 'off', hint: 'Like 1A2B-3C4D-5E6F, from the line "RECOVERY CODE" in the server\'s log.' }),
+      field('Your name', 'name', { autocomplete: 'username', hint: 'As it is on the server (the Users tab).' }),
+      field('New passphrase', 'passphrase', { type: 'password', autocomplete: 'new-password', hint: 'At least 12 characters. A few random words works well.' }),
+      h('label', { class: 'field check', for: 'f-ts-off' }, off, ' Also turn off two-step sign-in (if you can\'t say yes on your phone)')],
+    'Set it and sign in', (f) => api('POST', '/api/v1/recover', { recoveryCode: f.recoveryCode.value, name: f.name.value, passphrase: f.passphrase.value, twoStepOff: off.checked }));
 }
 
 /** Sign in with your phone, like WhatsApp Web: the app scans this code and asks you to say yes. */
@@ -388,7 +461,7 @@ async function addPhone(personId) {
       } }, 'Copy link');
       out.replaceChildren(
         h('div', { class: 'qr-box' }, qrSvg(r.link)),
-        h('p', {}, 'On the phone or tablet, open any Plenty app: Settings → Accounts and sync → Plenty Connect, and scan this. It can connect the other Plenty apps on that device at the same time.'),
+        h('p', {}, 'On the phone or tablet, open the Plenty Connect app (or any Plenty app: Settings → Plenty Connect) and scan this. It can connect the other Plenty apps on that device at the same time.'),
         addressLines(r.addresses),
         h('p', { class: 'muted' }, r.person ? `Joins as ${r.person.name}. Works once, for 15 minutes.` : 'Works once, for 15 minutes.'),
         h('div', { class: 'actions center' }, copy, h('button', { class: 'btn btn-small', onclick: make }, 'New code')),
@@ -850,7 +923,22 @@ function settingsTab() {
     upd.replaceChildren(h('p', {}, line), u.canUpdate ? null : h('p', { class: 'muted' }, u.how), h('div', { class: 'actions' }, btn), out);
   }).catch((e) => upd.replaceChildren(h('p', { class: 'error' }, e.message)));
 
+  const ts = o.twoStep ?? { on: false, home: false, away: true, yours: false, adminsWithout: [] };
+  const sw = (id, label, info, on, change) => h('div', { class: 'setting' },
+    h('div', { class: 'grow' }, h('span', { class: 'name', id }, label), h('span', { class: 'muted' }, info)),
+    h('button', { class: 'btn btn-small', role: 'switch', 'aria-checked': String(!!on), 'aria-labelledby': id, onclick: () => act(change) }, on ? 'On' : 'Off'));
+  const twoStepCard = card('Sign-in and security', h('div', {},
+    sw('t-2step', 'Two-step sign-in (recommended)', 'Signing in to this page with a name and passphrase also needs a yes in the Plenty Connect app: the page shows a number, and you tap the same one on your phone. Only for this web page; phones keep syncing as they are.',
+      ts.on, () => api('PUT', '/api/v1/web/two-step', { on: !ts.on, away: true })),
+    ts.on ? sw('t-2step-away', 'Away from home (https)', 'Signing in from outside your home network, like your Cloudflare or other https address. On when two-step is on.', ts.away, () => api('PUT', '/api/v1/web/two-step', { away: !ts.away })) : null,
+    ts.on ? sw('t-2step-home', 'At home (http)', 'Signing in on your own network too. Off: at home the passphrase alone is enough, so a lost phone can\'t lock you out at home.', ts.home, () => api('PUT', '/api/v1/web/two-step', { home: !ts.home })) : null,
+    !ts.yours ? h('p', { class: 'muted setting-note' }, 'To turn it on, join the Plenty Connect app on your phone first: it\'s where you say yes.') : null,
+    ts.on && ts.adminsWithout?.length ? h('p', { class: 'error setting-note' }, `${ts.adminsWithout.join(', ')} ${ts.adminsWithout.length === 1 ? 'is an admin' : 'are admins'} without the Plenty Connect app, so can't sign in with a passphrase where two-step asks. Add a device for them, or they can sign in at home.`) : null,
+    h('p', { class: 'muted setting-note' }, 'Locked out? See "Forgot your passphrase?" on the sign-in page.')),
+  { sub: 'How admins sign in to this page.' });
+
   return [
+    twoStepCard,
     card('Signing in with a phone', h('div', { class: 'setting' },
       h('div', { class: 'grow' }, h('span', { class: 'name', id: 't-signin-away' }, 'From away from home too'),
         h('span', { class: 'muted' }, 'Off: the sign-in QR code only shows when this page is opened at home. Someone outside can\'t then send an admin a sign-in link to tap. Signing in with your name and passphrase works anywhere either way.')),

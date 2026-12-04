@@ -11,6 +11,8 @@ import org.plentysoftware.ui.PlentyDialogs
  * the server yes. The server only takes that from an admin's phone, and only the page that showed the code gets in.
  */
 class SignInActivity : ConnectBaseActivity() {
+    override val asksTwoStep = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.decorView.setBackgroundColor(0)

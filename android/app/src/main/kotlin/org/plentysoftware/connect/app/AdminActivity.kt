@@ -169,6 +169,7 @@ class AdminActivity : ConnectBaseActivity() {
             SettingsSection(
                 s(R.string.cn_server_label), listOf(updateRow()),
             ),
+            twoStepSection(o),
             SettingsSection(
                 s(R.string.cn_addresses), listOf(
                     SettingsRow.Page(s(R.string.cn_addresses), org.fossify.commons.R.drawable.plenty_ic_sync, ADDRESSES),
@@ -181,6 +182,26 @@ class AdminActivity : ConnectBaseActivity() {
             ),
         )
         return SettingsPage(PlentySettingsScreen.MAIN, o.str("house") ?: s(R.string.cn_admin), org.fossify.commons.R.drawable.plenty_ic_home, s(R.string.cn_admin_desc), sections)
+    }
+
+    /** Two-step sign-in for the web page (servers 0.13 and newer say how it's set in the overview). */
+    private fun twoStepSection(o: JsonObject): SettingsSection {
+        val ts = o.obj("twoStep") ?: return SettingsSection(s(R.string.cn_ts_section), listOf(SettingsRow.Note(s(R.string.cn_ts_old_server))))
+        val path = "/api/v1/web/two-step"
+        val without = (ts["adminsWithout"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: emptyList()
+        val on = ts.bool("on")
+        return SettingsSection(s(R.string.cn_ts_section), listOfNotNull(
+            SettingsRow.Toggle(s(R.string.cn_ts_setting), s(R.string.cn_ts_setting_info), get = { ts.bool("on") }, set = { want ->
+                change("PUT", path, Api.obj("on" to want, "away" to true))
+            }),
+            if (on) SettingsRow.Toggle(s(R.string.cn_ts_away), s(R.string.cn_ts_away_info), get = { ts.bool("away") }, set = { want ->
+                change("PUT", path, Api.obj("away" to want))
+            }) else null,
+            if (on) SettingsRow.Toggle(s(R.string.cn_ts_home), s(R.string.cn_ts_home_info), get = { ts.bool("home") }, set = { want ->
+                change("PUT", path, Api.obj("home" to want))
+            }) else null,
+            if (on && without.isNotEmpty()) SettingsRow.Note(s(R.string.cn_ts_without, without.joinToString(", "))) else null,
+        ))
     }
 
     // ---- people

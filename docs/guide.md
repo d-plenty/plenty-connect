@@ -127,15 +127,48 @@ phone**. Scan it in the Plenty Connect app (as an admin) and say yes. By default
 it from away too, turn on **Signing in with a phone** under Settings. The phone always shows where the request comes
 from, so say no if you didn't open that page yourself.
 
+### Two-step sign-in (recommended)
+
+Two-step sign-in makes the web page ask for a yes on your phone, like GitHub does. It's off until an admin turns it
+on, under **Settings › Sign-in and security** on the web page (or **Run the server › Sign-in and security** in the
+Plenty Connect app).
+
+1. Sign in with your name and passphrase as usual.
+2. The page shows a two-digit number, and which of your phones it asked.
+3. Open the **Plenty Connect app** on that phone. It asks **Signing in to the web page?**, says which browser is asking
+   and from where, and shows three numbers. Tap the one the page shows. The page signs in by itself.
+4. Not you? Tap **No, block it**. Picking a different number blocks it too. Then change your passphrase.
+
+- **Where it asks:** turned on, it asks **away from home (https)**, and not **at home (http)** on your own network, so a
+  lost phone can't lock you out at home. Tick **At home** too if you want it everywhere.
+- **Only the web page:** phones keep syncing with their own keys, and signing in by scanning the page's code with the
+  app is already a phone saying yes.
+- **Turning it on** needs the Plenty Connect app joined on your own phone, so you can't lock yourself out. Admins
+  without the app are listed, because they can't sign in with a passphrase where it asks. Add a device for them.
+- **The app asks when it's open.** A phone can't be woken for it, so open the app if it hasn't asked yet. The page
+  waits 5 minutes.
+
 ### Forgot a passphrase?
 
 - **Someone else forgot theirs:** any admin sets a new one for them (above).
 - **You forgot yours, and you're an admin:** in the Plenty Connect app on your phone, open **Run the server › Your
-  passphrase** and set a new one: you won't be asked for the old one. (You can also still sign in to the web page by
+  passphrase** and set a new one. You won't be asked for the old one. (You can also still sign in to the web page by
   scanning its code with the app.) Or ask another admin to set one for you.
-- **You're the only admin, and have no admin phone joined:** there's no reset from the web page, on purpose, so
-  nobody can take over your server that way. Make sure at least one admin has the Plenty Connect app joined, or
-  that there are two admins.
+- **Nobody can sign in** (the only admin forgot their passphrase, or lost the phone that says yes): whoever runs the
+  server makes a one-time **recovery code**.
+  1. On the server, run (use your container's name if it isn't `plenty-connect`):
+     ```
+     docker exec plenty-connect touch /data/reset-passphrase
+     ```
+     In Dockge, you can type `touch /data/reset-passphrase` in the container's console instead.
+  2. Within a minute, the container's log shows a line starting **RECOVERY CODE**, with a code like `1A2B-3C4D-5E6F`.
+     It works once, for an hour.
+  3. On the web page's sign-in screen, tap **Forgot your passphrase, or can't say yes on your phone?**, then **I have
+     the code**. Enter the code, your name as it is on the server, and a new passphrase. Tick **Also turn off two-step
+     sign-in** if you can't say yes on a phone. You're signed in, and you're an admin.
+
+  Only someone who can run commands on the server can do this, which is what keeps it safe. Your household, phones and
+  data are untouched.
 
 **Too many wrong tries:** after several wrong passphrases, the web page asks you to wait a minute. After many wrong
 tries from anywhere, sign-ins from away are slowed for a few minutes. Sign-ins from home still work.
@@ -326,6 +359,8 @@ another admin.
 open **Settings › Plenty Connect** and sync now. Check **Recently deleted** on the web page. Admins can run the
 read-only data check ([section 18](#18-tools-for-admins)) to see exactly what's on the server.
 
+**Locked out of the web page.** See [Forgot a passphrase?](#forgot-a-passphrase) for the recovery code.
+
 **The web page asks for a setup code again.** The server can't find its data. Check the `volumes:` line still points at
 the same `data` folder, and that the folder still holds `plenty.db` and `keys.json`.
 
@@ -356,3 +391,4 @@ anything.
 - **`tools/clear-calendars.mjs`**: clears one person's own calendars from the server, to start them again from a backup.
   It lists first, and only removes with `apply`. Disconnect Calendar on their phones first.
 - **`scripts/restore.mjs`**: puts a nightly backup back by hand (see [section 9](#9-backups-and-putting-things-back)).
+- **`touch /data/reset-passphrase`**: makes a one-time recovery code for setting a new passphrase (see [Forgot a passphrase?](#forgot-a-passphrase)).

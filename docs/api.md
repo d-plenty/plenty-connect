@@ -9,7 +9,13 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | GET | `/api/v1/box` | Anyone | The server's key for the encrypted link, and its fingerprint. |
 | GET | `/api/v1/about` | Anyone | Name, version, server id, whether it is set up. |
 | POST | `/api/v1/setup` | Anyone | First set-up: needs the setup code from the log. |
-| POST | `/api/v1/web/login` | Anyone | An admin signs in with their name and passphrase (slowed down after wrong tries). |
+| POST | `/api/v1/web/login` | Anyone | An admin signs in with their name and passphrase (slowed down after wrong tries). With two-step sign-in asking, the answer is `{ twoStep: { id, poll, number, phones, expires } }` instead of a session. |
+| POST | `/api/v1/web/login/wait` | Anyone with the poll key | `{ id, poll }`: waiting, the session once the Plenty Connect app said yes, 403 if it said no, 410 when it ran out. |
+| POST | `/api/v1/web/login/cancel` | Anyone with the poll key | Stops waiting. |
+| GET | `/api/v1/two-step` | A Plenty Connect app (signed) | Its person's sign-ins waiting for a yes: `{ id, choices: [3 numbers], browser, home, address, asked, expires }`. |
+| POST | `/api/v1/two-step/<id>` | A Plenty Connect app (signed) | `{ number }` (the right one signs the page in; another blocks it) or `{ no: true }`. |
+| POST | `/api/v1/recover` | Anyone with the recovery code | `{ recoveryCode, name, passphrase, twoStepOff }`: after `touch /data/reset-passphrase`, sets a new passphrase and makes that person an admin. |
+| PUT | `/api/v1/web/two-step` | Admins | `{ on, away, home }`: two-step sign-in for this page. Turning it on needs a Plenty Connect app of your own. |
 | POST | `/api/v1/web/qr` | Anyone at home (or anywhere, if an admin turned that on) | A sign-in QR code for this page, and the poll key only this page holds. |
 | POST | `/api/v1/web/qr/([A-Za-z0-9_-]{12})` | Anyone with the poll key | Waiting, or the session once an admin's phone said yes. |
 | POST | `/api/v1/qr/peek` | An admin's phone (signed) | What's asking to sign in (browser, at home or not, address), shown before saying yes. |

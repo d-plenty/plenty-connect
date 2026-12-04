@@ -264,4 +264,24 @@
     <string name="cn_deleted_old">an old install\'s copy, so it may be on your phone already</string>
     <string name="cn_deleted_back">Put back</string>
     <string name="cn_deleted_back_sure">Put %1$s back on every phone it was on?</string>
+    <!-- 0.13: two-step sign-in for the web page -->
+    <string name="cn_ts_title">Signing in to the web page?</string>
+    <string name="cn_ts_body">If that\'s you, tap the number the web page shows. If it isn\'t, tap No: the sign-in is blocked.</string>
+    <string name="cn_ts_a_browser">A web browser</string>
+    <string name="cn_ts_from_home">%1$s, at home, with your name and passphrase.</string>
+    <string name="cn_ts_from_away">%1$s, from outside your home (%2$s), with your name and passphrase. If you didn\'t just sign in yourself, tap No and change your passphrase.</string>
+    <string name="cn_ts_pick_info">The number on the web page</string>
+    <string name="cn_ts_no">No, block it</string>
+    <string name="cn_ts_no_info">It wasn\'t me</string>
+    <string name="cn_ts_yes_done">Signed in. Look at the web page.</string>
+    <string name="cn_ts_no_done">Blocked. That web page isn\'t signed in.</string>
+    <string name="cn_ts_section">Sign-in and security</string>
+    <string name="cn_ts_setting">Two-step sign-in (recommended)</string>
+    <string name="cn_ts_setting_info">Signing in to the web page with a name and passphrase also needs a yes in this app: the page shows a number, and you tap the same one here. Phones keep syncing as they are.</string>
+    <string name="cn_ts_away">Away from home (https)</string>
+    <string name="cn_ts_away_info">Signing in from outside your home network, like your Cloudflare address.</string>
+    <string name="cn_ts_home">At home (http)</string>
+    <string name="cn_ts_home_info">On your own network too. Off: at home the passphrase alone is enough, so a lost phone can\'t lock you out at home.</string>
+    <string name="cn_ts_without">%1$s: an admin without the Plenty Connect app, so can\'t sign in with a passphrase where two-step asks. Add a device for them.</string>
+    <string name="cn_ts_old_server">Update the server to Plenty Connect 0.13 for two-step sign-in.</string>
 </resources>
