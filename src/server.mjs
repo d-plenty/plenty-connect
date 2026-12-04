@@ -78,6 +78,8 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
       await ha.cycle();
       await links.tick();
       backups.tick();
+      // big files' uploads nobody carried on with for a week
+      S.dropStaleUploads(now() - 7 * 86_400_000);
       // people in the recycle bin whose 30 days are up: their data goes for good
       for (const p of S.purgeLeavers()) {
         music.forgetPerson(p.person);
@@ -180,7 +182,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
         return send(res, 200, out ?? { ok: true }, {}, box?.res);
       } catch (e) {
         if (res.headersSent) return res.destroy();
-        if (e instanceof HttpError) return send(res, e.status, { error: e.code, message: e.message }, e.code === 'too-big' ? { Connection: 'close' } : {}, box?.res);
+        if (e instanceof HttpError) return send(res, e.status, { ...(e.extra ?? {}), error: e.code, message: e.message }, e.code === 'too-big' ? { Connection: 'close' } : {}, box?.res);
         log('plenty-connect: error', req.method, url.pathname, e);
         return send(res, 500, { error: 'server', message: 'Something went wrong on the server. Check its log.' }, {}, box?.res);
       }

@@ -260,3 +260,25 @@ server reads a day that isn't midnight UTC in the event's `tz` (the server's own
 
 A request bigger than its limit is answered `413 { error: "too-big" }` (with `Connection: close`), not a dropped
 connection: a phone can tell "too big for this server" from "can't reach the server".
+
+## Big files (0.12)
+
+A phone sends a file up to 8 MiB with `PUT /api/v1/files` as before. Bigger files (a long recording, up to 4 GiB) go
+in pieces of 4 MiB, each a request of its own, so a dropped connection costs at most one piece:
+
+1. `POST /api/v1/uploads { size, sha, type }`, where `sha` is the file's SHA-256 in base64url. The answer is
+   `{ id, offset, size, piece }`, or `{ done: true, hash }` when the server already has that file. Asking again for
+   the same file from the same phone gives back the same upload and how far it got.
+2. `PUT /api/v1/uploads/<id>?offset=<n>` with the raw bytes of the piece that starts at `n`. Every piece but the last
+   is exactly `piece` bytes. A piece at the wrong place is answered `409 { error: "offset", offset }`: carry on from
+   that offset. After the last piece the server checks the SHA-256 and answers `{ done: true, hash }`, or
+   `400 { error: "checksum" }` (start again).
+3. Use `hash` in the record like any other file.
+
+The room an upload takes counts against the person's space from the start. Uploads nobody finishes are dropped after
+7 days.
+
+Getting a file: `GET /api/v1/files/<hash>` gives it whole up to 48 MiB (bigger ones are `413 too-big`).
+`GET /api/v1/files/<hash>/info` gives `{ hash, size, type, piece }`; then `GET /api/v1/files/<hash>?offset=&length=`
+gives a part of up to 8 MiB at a time. Plenty Apps' shared code (`ConnectClient.uploadFile` and `downloadFile`) does
+all of this.

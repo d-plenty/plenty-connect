@@ -14,10 +14,12 @@ import { createPublicKey, verify, scryptSync, randomBytes, timingSafeEqual } fro
 import { b64u, sha256 } from './store.mjs';
 
 export class HttpError extends Error {
-  constructor(status, code, message) {
+  /** [extra]: more for the phone in the answer, beside error and message ({ offset } for an upload). */
+  constructor(status, code, message, extra = null) {
     super(message);
     this.status = status;
     this.code = code;
+    this.extra = extra;
   }
 }
 

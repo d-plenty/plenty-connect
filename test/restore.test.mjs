@@ -27,7 +27,7 @@ const req = async (method, path, { body, headers = {}, raw } = {}) => {
   } catch {
     /* not JSON */
   }
-  return { status: r.status, headers: r.headers, json };
+  return { status: r.status, headers: r.headers, json, raw: buf };
 };
 const web = (method, path, body) => req(method, path, { body, headers: { Cookie: cookie, Origin: base } });
 
@@ -45,7 +45,7 @@ function phone() {
     const t = String(clock);
     const n = randomBytes(18).toString('base64url');
     const s = sign('sha256', Buffer.from(signingString(method, path, t, n, bytes)), privateKey).toString('base64url');
-    return req(method, path, { raw: bytes, headers: { Authorization: `PlentyConnect1 d=${p.id}, t=${t}, n=${n}, s=${s}`, 'Content-Type': 'audio/mp4' } });
+    return req(method, path, { raw: bytes.length ? bytes : undefined, headers: { Authorization: `PlentyConnect1 d=${p.id}, t=${t}, n=${n}, s=${s}`, 'Content-Type': 'audio/mp4' } });
   };
   p.pre = () => `${p.id.slice(0, 12)}.`;
   return p;
@@ -351,4 +351,54 @@ test('a file over the limit is answered 413 too-big, not a dropped connection', 
   const r = await ph.callRaw('PUT', '/api/v1/files', big);
   assert.equal(r.status, 413);
   assert.equal(r.json.error, 'too-big');
+});
+
+test('0.12: a big file goes up in pieces, carries on after a dropped connection, and comes down in parts', async () => {
+  const { createHash } = await import('node:crypto');
+  const ph = await join({ app: 'recorder', group: 'android-id-big-file' });
+  const P = 4 * 1024 * 1024;
+  const file = randomBytes(2 * P + 12345);
+  const sha = createHash('sha256').update(file).digest('base64url');
+  let st = (await ph.call('POST', '/api/v1/uploads', { size: file.length, sha, type: 'audio/mp4' })).json;
+  assert.equal(st.offset, 0);
+  assert.equal(st.piece, P);
+  // first piece goes up, then the connection drops
+  assert.deepEqual((await ph.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=0`, file.subarray(0, P))).json, { offset: P, done: false });
+  // later (or after a restart of the app): where did it get to? the same upload, carrying on
+  st = (await ph.call('POST', '/api/v1/uploads', { size: file.length, sha, type: 'audio/mp4' })).json;
+  assert.equal(st.offset, P);
+  assert.equal((await ph.call('GET', `/api/v1/uploads/${st.id}`)).json.offset, P);
+  // a piece sent again, or out of order, says where to carry on from
+  const again = await ph.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=0`, file.subarray(0, P));
+  assert.equal(again.status, 409);
+  assert.equal(again.json.offset, P);
+  // someone else's phone can't add to it
+  const other = await join({ person: null, name: 'Robin B', app: 'recorder', group: 'android-id-big-other' });
+  assert.equal((await other.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=${P}`, file.subarray(P, 2 * P))).status, 404);
+  await ph.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=${P}`, file.subarray(P, 2 * P));
+  const last = (await ph.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=${2 * P}`, file.subarray(2 * P))).json;
+  assert.deepEqual(last, { offset: file.length, done: true, hash: sha });
+  // sending it again: the server has it already
+  assert.equal((await ph.call('POST', '/api/v1/uploads', { size: file.length, sha })).json.done, true);
+  // a recording that uses it, then it comes down in parts (and whole, being under 48 MB)
+  await send(ph, [{ c: 'recordings', id: 'rec-big-1', base: 0, data: { name: 'Long one', file: sha, ext: 'm4a', size: file.length } }]);
+  const info = (await ph.call('GET', `/api/v1/files/${sha}/info`)).json;
+  assert.equal(info.size, file.length);
+  const parts = [];
+  for (let off = 0; off < file.length; off += 3_000_000) parts.push(Buffer.from((await ph.callRaw('GET', `/api/v1/files/${sha}?offset=${off}&length=3000000`, Buffer.alloc(0))).raw));
+  assert.ok(Buffer.concat(parts).equals(file), 'the parts make the same file');
+  assert.ok(Buffer.from((await ph.callRaw('GET', `/api/v1/files/${sha}`, Buffer.alloc(0))).raw).equals(file));
+  // and someone else's phone can't, until something they can see uses it
+  assert.equal((await other.call('GET', `/api/v1/files/${sha}/info`)).status, 404);
+});
+
+test('0.12: an upload whose pieces don\'t match its SHA-256 is refused and starts again', async () => {
+  const ph = await join({ app: 'recorder', group: 'android-id-big-bad' });
+  const size = 5 * 1024 * 1024;
+  const st = (await ph.call('POST', '/api/v1/uploads', { size, sha: 'A'.repeat(43) })).json;
+  await ph.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=0`, randomBytes(4 * 1024 * 1024));
+  const r = await ph.callRaw('PUT', `/api/v1/uploads/${st.id}?offset=${4 * 1024 * 1024}`, randomBytes(1024 * 1024));
+  assert.equal(r.status, 400);
+  assert.equal(r.json.error, 'checksum');
+  assert.equal((await ph.call('GET', `/api/v1/uploads/${st.id}`)).status, 404);
 });

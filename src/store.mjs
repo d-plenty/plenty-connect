@@ -8,7 +8,7 @@
 
 import { newBoxKey } from './box.mjs';
 import { DatabaseSync } from 'node:sqlite';
-import { existsSync, readFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, rmSync, readdirSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, createCipheriv, createDecipheriv, createHash, timingSafeEqual } from 'node:crypto';
 import { atomicWriteSync } from './files.mjs';
@@ -131,6 +131,10 @@ export const REFERS = {
   ...Object.fromEntries(Object.entries(CHILDREN).map(([pc, ref]) => [pc, [ref]])),
   recipes: [['mealplan', 'recipe']],
 };
+/** Big files come and are kept in pieces of this size (4 MiB). */
+export const PIECE = 4 * 1024 * 1024;
+const pieceName = (hash, i) => `${hash}.p${String(i).padStart(6, '0')}`;
+
 /** The start of the ids of the records a device sends (ConnectPush: the device id's first 12 characters and a dot). */
 export const prefixOf = (deviceId) => `${String(deviceId).slice(0, 12)}.`;
 
@@ -284,6 +288,14 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     db.exec('ALTER TABLE files ADD COLUMN unused INTEGER');
     db.prepare('UPDATE files SET unused = ? WHERE hash NOT IN (SELECT hash FROM file_refs)').run(now());
   }
+
+  // 0.12: big files (a long recording) come in pieces and are kept in pieces: files/<hash>.p000000, .p000001, ...
+  // (flat, so backups and restores copy them like any other file). [pieces]: how many (null: one sealed file).
+  if (!hasColumn('files', 'pieces')) db.exec('ALTER TABLE files ADD COLUMN pieces INTEGER');
+  db.exec(`CREATE TABLE IF NOT EXISTS uploads (
+    id TEXT PRIMARY KEY, device TEXT NOT NULL, person TEXT NOT NULL, sha TEXT NOT NULL, size INTEGER NOT NULL,
+    type TEXT, received INTEGER NOT NULL DEFAULT 0, started INTEGER NOT NULL, updated INTEGER NOT NULL)`);
+  mkdirSync(join(dataDir, 'uploads'), { recursive: true });
 
   const meta = {
     get(k, d = null) {
@@ -901,7 +913,93 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
     getFile(hash) {
       const row = db.prepare('SELECT * FROM files WHERE hash = ?').get(hash);
       if (!row) return null;
+      if (row.pieces) return { ...row, bytes: S.readFilePart(hash, 0, row.size) };
       return { ...row, bytes: open(key, readFileSync(join(dataDir, 'files', hash)), `file/${hash}`) };
+    },
+    /** A file's details without its bytes: { hash, size, type, owner, pieces }, or null. */
+    fileInfo(hash) {
+      return db.prepare('SELECT hash, size, type, owner, pieces FROM files WHERE hash = ?').get(hash) ?? null;
+    },
+    /** Part of a file: [length] bytes from [offset] (for big files, a piece at a time). */
+    readFilePart(hash, offset, length) {
+      const row = db.prepare('SELECT size, pieces FROM files WHERE hash = ?').get(hash);
+      if (!row) return null;
+      const from = Math.max(0, Math.min(offset, row.size));
+      const to = Math.min(row.size, from + Math.max(0, length));
+      if (!row.pieces) return open(key, readFileSync(join(dataDir, 'files', hash)), `file/${hash}`).subarray(from, to);
+      const out = [];
+      for (let i = Math.floor(from / PIECE); i * PIECE < to; i++) {
+        const piece = open(key, readFileSync(join(dataDir, 'files', pieceName(hash, i))), `file/${hash}/${i}`);
+        out.push(piece.subarray(Math.max(0, from - i * PIECE), Math.min(piece.length, to - i * PIECE)));
+      }
+      return Buffer.concat(out);
+    },
+
+    // ---- big files, in pieces (0.12) ----
+    /**
+     * Starts (or carries on with) sending a big file: one upload per phone and file. Returns the upload's row, or
+     * { done: true } when the server has that file already.
+     */
+    startUpload({ device, person, sha, size, type }) {
+      if (db.prepare('SELECT 1 FROM files WHERE hash = ?').get(sha)) {
+        db.prepare('UPDATE files SET unused = ? WHERE hash = ? AND unused IS NOT NULL').run(now(), sha);
+        return { done: true, hash: sha, size };
+      }
+      const id = `up_${b64u(sha256(Buffer.from(`${device}\n${sha}`))).slice(0, 16)}`;
+      const row = db.prepare('SELECT * FROM uploads WHERE id = ?').get(id);
+      if (row && row.size === size) return row;
+      if (row) S.dropUpload(id);
+      db.prepare('INSERT INTO uploads (id, device, person, sha, size, type, received, started, updated) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)')
+        .run(id, device, person, sha, size, type ?? null, now(), now());
+      return db.prepare('SELECT * FROM uploads WHERE id = ?').get(id);
+    },
+    upload(id) {
+      return db.prepare('SELECT * FROM uploads WHERE id = ?').get(id) ?? null;
+    },
+    /**
+     * The next piece of an upload, at [offset] (where the last one ended). Each piece is PIECE bytes but the last.
+     * When the last is in, the file is checked against its hash and becomes a file like any other. Returns
+     * { offset, done, hash }.
+     */
+    uploadPiece(id, offset, bytes) {
+      const u = S.upload(id);
+      if (!u) return null;
+      if (offset !== u.received) return { offset: u.received, done: false, wrongOffset: true };
+      const want = Math.min(PIECE, u.size - u.received);
+      if (bytes.length !== want) return { offset: u.received, done: false, wrongSize: want };
+      const i = u.received / PIECE;
+      atomicWriteSync(join(dataDir, 'uploads', `${id}.p${String(i).padStart(6, '0')}`), seal(key, bytes, `file/${u.sha}/${i}`), tmpDir);
+      const received = u.received + bytes.length;
+      db.prepare('UPDATE uploads SET received = ?, updated = ? WHERE id = ?').run(received, now(), id);
+      if (received < u.size) return { offset: received, done: false };
+      // all here: does it hash to what the phone said? (each piece is opened and hashed in turn)
+      const count = Math.ceil(u.size / PIECE);
+      const h = createHash('sha256');
+      for (let k = 0; k < count; k++) h.update(open(key, readFileSync(join(dataDir, 'uploads', `${id}.p${String(k).padStart(6, '0')}`)), `file/${u.sha}/${k}`));
+      if (b64u(h.digest()) !== u.sha) {
+        S.dropUpload(id);
+        return { offset: 0, done: false, damaged: true };
+      }
+      if (!db.prepare('SELECT 1 FROM files WHERE hash = ?').get(u.sha)) {
+        for (let k = 0; k < count; k++) renameSync(join(dataDir, 'uploads', `${id}.p${String(k).padStart(6, '0')}`), join(dataDir, 'files', pieceName(u.sha, k)));
+        db.prepare('INSERT OR IGNORE INTO files (hash, size, type, owner, added, unused, pieces) VALUES (?, ?, ?, ?, ?, ?, ?)').run(u.sha, u.size, u.type, u.person, now(), now(), count);
+      }
+      S.dropUpload(id);
+      return { offset: u.size, done: true, hash: u.sha };
+    },
+    dropUpload(id) {
+      for (const f of readdirSync(join(dataDir, 'uploads'))) if (f.startsWith(`${id}.p`)) rmSync(join(dataDir, 'uploads', f), { force: true });
+      db.prepare('DELETE FROM uploads WHERE id = ?').run(id);
+    },
+    /** Uploads nobody carried on with for [olderThan] go. */
+    dropStaleUploads(olderThan) {
+      const old = db.prepare('SELECT id FROM uploads WHERE updated < ?').all(olderThan);
+      for (const { id } of old) S.dropUpload(id);
+      return old.length;
+    },
+    /** Bytes waiting in a person's unfinished uploads (they count towards what they can put on the server). */
+    uploadingBy(person) {
+      return db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM uploads WHERE person = ?').get(person).n;
     },
     /**
      * May this person download this file? Whoever sent it, and anyone who can see a record that points at it.
@@ -926,6 +1024,7 @@ export function openStore(dataDir, { env = process.env, now = () => Date.now() }
         AND (unused < ? OR (unused IS NULL AND added < ?) OR owner NOT IN (SELECT id FROM people))`).all(olderThan, olderThan);
       for (const { hash } of unused) {
         rmSync(join(dataDir, 'files', hash), { force: true });
+        for (const f of readdirSync(join(dataDir, 'files'))) if (f.startsWith(`${hash}.p`)) rmSync(join(dataDir, 'files', f), { force: true });
         db.prepare('DELETE FROM files WHERE hash = ?').run(hash);
       }
       return unused.length;

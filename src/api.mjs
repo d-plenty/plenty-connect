@@ -7,7 +7,7 @@
 import { fingerprint } from './box.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { HttpError, makePhoneAuth, checkPublicKey, hashPassphrase, checkPassphrase, passphraseProblem } from './auth.mjs';
-import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, viewOnlyShare, b64u, sha256, HOUSEHOLD, prefixOf } from './store.mjs';
+import { COLLECTIONS, isCollection, parseShare, formatShare, rightOf, parentRef, viewOnlyShare, b64u, sha256, HOUSEHOLD, prefixOf, PIECE } from './store.mjs';
 import { cleanAddress, placeOf } from './addr.mjs';
 import { isHomeAddress } from './net.mjs';
 import { toDownload, ics, zip, unzipStored } from './download.mjs';
@@ -32,6 +32,11 @@ const cleanName = (n, what = 'name') => {
   if (s.length > NAME_MAX) throw new HttpError(400, 'name', `Keep the ${what} under ${NAME_MAX} characters.`);
   return s;
 };
+
+/** Big files: pieces of 4 MiB (store.PIECE); a phone may ask for up to 8 MiB at a time; whole files up to 48 MiB. */
+const BIG_PIECE_MAX = 8 * 1024 * 1024;
+const WHOLE_MAX = 48 * 1024 * 1024;
+const UPLOAD_MAX = 4 * 1024 ** 3;
 
 export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, links, backups, maps, restoreLater = null, trustProxy = false, updater = null, storageLimit = 0 } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
@@ -543,11 +548,69 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
     const hash = S.putFile(raw, { type: String(req.headers['x-plenty-type'] ?? req.headers['content-type'] ?? 'application/octet-stream').slice(0, 100), owner: dev.person });
     return { hash, size: raw.length };
   });
-  on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})', 'phone', ({ m, dev }) => {
+  on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})', 'phone', ({ m, dev, query }) => {
     // only whoever sent it, or someone who can see something that uses it (the same answer either way: no hint it exists)
-    const f = S.canReadFile(dev.person, m[1]) ? S.getFile(m[1]) : null;
-    if (!f) throw new HttpError(404, 'not-found', "That file isn't on the server.");
-    return { $file: f.bytes, type: f.type || 'application/octet-stream' };
+    const info = S.canReadFile(dev.person, m[1]) ? S.fileInfo(m[1]) : null;
+    if (!info) throw new HttpError(404, 'not-found', "That file isn't on the server.");
+    // 0.12: part of it (?offset=&length=, up to 8 MiB): how big files come down, a piece at a time
+    if (query.has('offset') || query.has('length')) {
+      const offset = Math.max(0, Number(query.get('offset')) || 0);
+      const length = Math.min(BIG_PIECE_MAX, Math.max(0, Number(query.get('length')) || PIECE));
+      return { $file: S.readFilePart(m[1], offset, length), type: 'application/octet-stream' };
+    }
+    if (info.size > WHOLE_MAX) throw new HttpError(413, 'too-big', 'That file is big: ask for it in parts (offset and length), or update the app.');
+    return { $file: S.getFile(m[1]).bytes, type: info.type || 'application/octet-stream' };
+  });
+  /** 0.12: a file's size and type, before getting it in parts. */
+  on('GET', '/api/v1/files/([A-Za-z0-9_-]{43})/info', 'phone', ({ m, dev }) => {
+    const info = S.canReadFile(dev.person, m[1]) ? S.fileInfo(m[1]) : null;
+    if (!info) throw new HttpError(404, 'not-found', "That file isn't on the server.");
+    return { hash: info.hash, size: info.size, type: info.type || 'application/octet-stream', piece: PIECE };
+  });
+
+  /**
+   * 0.12, big files (a long recording): sent in pieces of 4 MiB, each a request of its own, so a dropped connection
+   * loses at most one piece and the phone carries on from where it stopped. Start (or find where it got to) with
+   * POST /api/v1/uploads { size, sha, type } -> { id, offset, piece } (or { done, hash } if the server has it already);
+   * send each piece with PUT /api/v1/uploads/<id>?offset=<where it starts>; ask how far it got with GET.
+   */
+  on('POST', '/api/v1/uploads', 'phone', ({ dev, body }) => {
+    const size = Number(body.size);
+    const sha = String(body.sha ?? '');
+    if (!Number.isSafeInteger(size) || size < 1 || size > UPLOAD_MAX) throw new HttpError(400, 'size', 'Say how big the file is (up to 4 GB).');
+    if (!/^[A-Za-z0-9_-]{43}$/.test(sha)) throw new HttpError(400, 'sha', 'Say the file\'s SHA-256 (base64url).');
+    const type = String(body.type ?? 'application/octet-stream').slice(0, 100);
+    const u = S.startUpload({ device: dev.id, person: dev.person, sha, size, type });
+    if (u.done) return { done: true, hash: sha, size };
+    if (u.received === 0) {
+      // room for it (and the person's other unfinished uploads) in their space on the server
+      try {
+        roomFor(dev.person, S.uploadingBy(dev.person));
+      } catch (e) {
+        S.dropUpload(u.id);
+        throw e;
+      }
+    }
+    return { id: u.id, offset: u.received, size: u.size, piece: PIECE };
+  });
+  const myUpload = (id, dev) => {
+    const u = S.upload(id);
+    if (!u || u.device !== dev.id) throw new HttpError(404, 'not-found', 'That upload isn\'t on the server any more. Start again.');
+    return u;
+  };
+  on('GET', '/api/v1/uploads/(up_[A-Za-z0-9_-]{16})', 'phone', ({ m, dev }) => {
+    const u = myUpload(m[1], dev);
+    return { id: u.id, offset: u.received, size: u.size, piece: PIECE };
+  });
+  on('PUT', '/api/v1/uploads/(up_[A-Za-z0-9_-]{16})', 'phone-raw', ({ m, dev, raw, query }) => {
+    myUpload(m[1], dev);
+    const offset = Number(query.get('offset'));
+    if (!Number.isSafeInteger(offset)) throw new HttpError(400, 'offset', 'Say where this piece starts (?offset=).');
+    const r = S.uploadPiece(m[1], offset, raw);
+    if (r.wrongOffset) throw new HttpError(409, 'offset', `The server has ${r.offset} bytes of this file: carry on from there.`, { offset: r.offset });
+    if (r.wrongSize != null) throw new HttpError(400, 'piece', `Send pieces of ${r.wrongSize} bytes here.`, { offset: r.offset });
+    if (r.damaged) throw new HttpError(400, 'checksum', 'The file arrived damaged (its SHA-256 doesn\'t match). Start again.');
+    return r.done ? { offset: r.offset, done: true, hash: r.hash } : { offset: r.offset, done: false };
   });
 
   /**

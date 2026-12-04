@@ -21,7 +21,11 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | GET | `/api/v1/sync` | A joined phone (signed) | GET: changes since a revision. POST: send changes. |
 | POST | `/api/v1/sync` | A joined phone (signed) | GET: changes since a revision. POST: send changes. |
 | PUT | `/api/v1/files` | A joined phone (signed, raw bytes) | Upload a picture or attachment (stored encrypted, by sha256). |
-| GET | `/api/v1/files/([A-Za-z0-9_-]{43})` | A joined phone (signed): whoever sent it, or someone who can see a record that uses it | Download a picture or attachment by its sha256. |
+| GET | `/api/v1/files/([A-Za-z0-9_-]{43})` | A joined phone (signed): whoever sent it, or someone who can see a record that uses it | Download a picture or attachment by its sha256. Up to 48 MiB whole; any size with `?offset=&length=` (up to 8 MiB a part, 0.12). |
+| GET | `/api/v1/files/([A-Za-z0-9_-]{43})/info` | The same | `{ hash, size, type, piece }`, before getting a big file in parts (0.12). |
+| POST | `/api/v1/uploads` | A joined phone (signed) | Start sending a big file `{ size, sha, type }` -> `{ id, offset, size, piece }`, or `{ done, hash }` if the server has it already (0.12). |
+| GET | `/api/v1/uploads/(up_[A-Za-z0-9_-]{16})` | The phone that started it | How far it got `{ id, offset, size, piece }` (0.12). |
+| PUT | `/api/v1/uploads/(up_[A-Za-z0-9_-]{16})` | The phone that started it (signed, raw bytes) | One piece `?offset=` -> `{ offset, done }`, and `hash` when the last piece is in (0.12). |
 | GET | `/api/v1/web/deleted` | Admin (web or phone) | Recently deleted: everything deleted in the last 30 days that has a kept copy, newest first (0.11.1). |
 | POST | `/api/v1/web/deleted/restore` | Admin (web or phone) | Put back `{ c, id }`: as its owner, shared as it was; its calendar, list or folder comes back first if that went too, and what was deleted with a calendar, list or folder comes back in it. |
 | GET | `/api/v1/music/finds` | A joined phone (signed) | This person's song finds `{ finds: [{ title, artist, album, year, isrc, at, by, cover }] }`, newest first (0.12). |
