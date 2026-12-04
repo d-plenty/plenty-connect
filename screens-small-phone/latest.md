@@ -1,9 +1,9 @@
 # screens-small-phone: success
 
-- commit: b377ff57be93f2dd7fb75cad8472c186630f3f84
+- commit: 5f0365d2e9eca7c76dbc48c14dbde4bd2df7412f
 - ref: main
-- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47375260486
-- time: 2026-12-04T16:32:52Z
+- run: https://github.com/plentysoftware/plenty-connect/actions/runs/47377323107
+- time: 2026-12-04T16:48:45Z
 
 ## Errors
 ```
@@ -90,7 +90,7 @@ w: file:///home/runner/work/plenty-connect/plenty-connect/android/app/src/main/k
 > Task :app:packageFossDebug
 > Task :app:createFossDebugApkListingFileRedirect
 > Task :app:assembleFossDebug
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796401389455.json
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run-1796402115249.json
 
 [Incubating] Problems report is available at: file:///home/runner/work/plenty-connect/plenty-connect/android/build/reports/problems/problems-report.html
 
@@ -100,7 +100,7 @@ You can use '--warning-mode all' to show the individual deprecation warnings and
 
 For more on this, please refer to https://docs.gradle.org/9.8.2/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
 
-BUILD SUCCESSFUL in 2m 5s
+BUILD SUCCESSFUL in 2m 24s
 62 actionable tasks: 62 executed
 Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.8.2/userguide/configuration_cache_enabling.html
 Screen: small-phone, 720x1280
@@ -111,7 +111,7 @@ Screen: small-phone, 720x1280
 - Settings > Accessibility: opened a new screen or dialog
 - Settings > Language and region: opened a new screen or dialog
 - Settings > Plenty Connect: opened a new screen or dialog
-- Settings > Privacy and security: opened a new screen or dialog
+- Settings > Privacy and security: opened another app (com.google.android.apps.nexuslauncher)
 - Settings > Advanced: opened a new screen or dialog
 - Settings > Help: opened another app (com.android.chrome)
 - Settings > About: opened a new screen or dialog
