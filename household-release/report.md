@@ -101,10 +101,52 @@ Settings > Run the server > Backups
 
 - Settings > Run the server > Backups: opened a new screen or dialog
 
-![Settings > Run the server > Two-step sign-in (recommended)](shots/023-settings-run-the-server-two-step-sign-in-recommended.png)  
-Settings > Run the server > Two-step sign-in (recommended)
+![Settings > Run the server > Server address](shots/023-settings-run-the-server-server-address.png)  
+Settings > Run the server > Server address
 
-- Settings > Run the server > Two-step sign-in (recommended): opened a new screen or dialog
+- Settings > Run the server > Server address: opened a new screen or dialog
+
+![Settings > About Run the server](shots/024-settings-about-run-the-server.png)  
+Settings > About Run the server
+
+- Settings > About Run the server: opened a new screen or dialog
+
+![Settings > Make it yours](shots/025-settings-make-it-yours.png)  
+Settings > Make it yours
+
+- Settings > Make it yours: opened a new screen or dialog
+
+![Settings > Accessibility](shots/026-settings-accessibility.png)  
+Settings > Accessibility
+
+- Settings > Accessibility: opened a new screen or dialog
+
+![Settings > Language and region](shots/027-settings-language-and-region.png)  
+Settings > Language and region
+
+- Settings > Language and region: opened a new screen or dialog
+
+![Settings > Plenty Connect](shots/028-settings-plenty-connect.png)  
+Settings > Plenty Connect
+
+- Settings > Plenty Connect: opened a new screen or dialog
+
+![Settings > Privacy and security](shots/029-settings-privacy-and-security.png)  
+Settings > Privacy and security
+
+- Settings > Privacy and security: opened a new screen or dialog
+
+![Settings > Advanced](shots/030-settings-advanced.png)  
+Settings > Advanced
+
+- Settings > Advanced: opened a new screen or dialog
+
+- Settings > Help: opened another app (com.android.chrome)
+
+![Settings > About](shots/031-settings-about.png)  
+Settings > About
+
+- Settings > About: opened a new screen or dialog
 # The test household
 
 - Declan (admin): the app on the emulator joins as him.
@@ -121,5 +163,5 @@ Settings > Run the server > Two-step sign-in (recommended)
 ## Server log
 ```
 plenty-connect: not set up yet. Open the web page and use this setup code: TEST-HOUS-EHLD
-Plenty Connect 0.15.0 on port 8787, data in /tmp/household-wsclvK
+Plenty Connect 0.16.0 on port 8787, data in /tmp/household-9HHWlt
 ```
