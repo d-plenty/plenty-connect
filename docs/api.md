@@ -71,6 +71,12 @@ Every route, who may use it, and what it does. The wire format, signing and the 
 | GET | `/api/v1/music/requests` | A joined phone (signed) | Plenty Music: this person's requests and where they're at. |
 | POST | `/api/v1/music/links` | A joined phone (signed) | Plenty Music: "open in" links for a song found with Listen (Odesli, one key for the household, cached a week). |
 | POST | `/api/v1/music/finds` | A joined phone (signed) | Plenty Music: save a song found with Listen to this person's finds. |
+| GET | `/api/v1/plants/sensors` | A joined phone (signed) | Plenty Plants: the household's Home Assistant soil moisture sensors `{ sensors: [{ entity, name, value }] }` (device_class moisture, in %), for people allowed Home Assistant; an empty list without Home Assistant (0.16). |
+| POST | `/api/v1/plants/identify` | A joined phone (signed) | Plenty Plants: `{ images: [base64 JPEG, up to 5], organs: [] }` → `{ results: [{ scientific, common, family, score }] }` through the household's Pl@ntNet key; 404 when none is set (0.16). |
+| POST | `/api/v1/plants/ai` | A joined phone (signed) | Plenty Plants: `{ prompt, image? }` → `{ text }` from the household's own AI (Ollama); 404 when none is set (0.16). |
+| GET | `/api/v1/web/plants` | The web page (signed in) | Plants tab: whether identify and the AI are set up, and whether Home Assistant is connected. |
+| PUT | `/api/v1/web/plants/identify` | The web page (signed in) | `{ plantnetKey }` sets the household's Pl@ntNet key (sealed on disk, never sent to a phone); empty takes it off. |
+| PUT | `/api/v1/web/plants/ai` | The web page (signed in) | `{ url, model, key? }` checks the AI has the model and keeps it; an empty url takes it off. |
 | GET | `/api/v1/web/music` | The web page (signed in) | Music tab: Lidarr, Music Assistant, Odesli and the requests. |
 | PUT | `/api/v1/web/music/lidarr` | The web page (signed in) | Connect Lidarr (address and API key, sealed on disk; never sent to phones). |
 | PUT | `/api/v1/web/music/assistant` | The web page (signed in) | Share Music Assistant (address and token) with the household. |

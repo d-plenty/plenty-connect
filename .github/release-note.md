@@ -1,5 +1,9 @@
-**Plenty Gallery's family sharing.** Send photos to everyone in the household, or just some people, at full quality from Plenty Gallery: they go through your server, encrypted on the way and on its disk, and land in the other person's Pictures › Plenty Gallery. Once everyone you sent them to has them (or after 30 days) they're taken off the server again. Plenty Gallery never backs your photos up here: only the ones you choose to send.
+**Plenty Plants syncs.** The server now keeps the homes, spots and plants people add in Plenty Plants, with their care journals and photos, shared with the household or kept private. Admins see them in a new **Plants** tab, and can download them as a .zip with the photos.
 
-**Plenty Gallery joins with the other apps.** Joining Plenty Connect from any Plenty app now offers Plenty Gallery too.
+**Soil sensors from Home Assistant.** Plenty Plants can water a plant by its soil moisture sensor instead of a schedule. The server lists your Home Assistant's soil moisture sensors (for the people you've given Home Assistant to); the token never leaves the server.
+
+**Identify plants through the server (optional).** Add a free Pl@ntNet API key in **Plants › Identify plants** and everyone in the household can identify plants without a key of their own. The key stays on the server.
+
+**Your own AI for plant questions (optional).** Point **Plants › Household AI** at an Ollama server on your network and Plenty Plants can ask it about a plant, with a photo if the model understands photos. Nothing goes to an AI company.
 
 Update the server and this app together.

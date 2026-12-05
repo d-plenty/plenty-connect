@@ -1,6 +1,6 @@
 // "Download your data" on the web page: each kind of data in a file other apps can open.
 //   contacts -> .vcf (vCard 3.0)      calls, todo -> .csv      events -> .ics
-//   notes    -> .zip of .md files      recordings, wallet, recipes, warranties -> .zip with their files
+//   notes    -> .zip of .md files      recordings, wallet, recipes, warranties, plants -> .zip with their files
 //   everything else -> .json
 // The record shapes are in docs/protocol.md ("What's in a record").
 // With a password, whatever it is goes in a .zip encrypted with AES-256 (zip()).
@@ -276,6 +276,32 @@ export function toDownload(coll, rows, getFile = () => null, ownerOf = (o) => o)
         list.push(entry);
       }
       files.push({ name: 'recipes.json', bytes: Buffer.from(JSON.stringify({ app: 'Plenty Recipes', recipes: list }, null, 2)) });
+      return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
+    }
+    case 'plants': {
+      // plants.json (each plant with its care journal), and every plant and journal photo beside it in photos/,
+      // named after the plant; the photo fields then name those files instead of the server's hashes
+      const used = new Set();
+      const files = [];
+      const list = [];
+      const photo = (hash, base) => {
+        const f = hash ? getFile(hash) : null;
+        if (!f) return '';
+        let name = base;
+        let n = 2;
+        while (used.has(name)) name = `${base} (${n++})`;
+        used.add(name);
+        files.push({ name: `photos/${name}.jpg`, bytes: f.bytes });
+        return `photos/${name}.jpg`;
+      };
+      for (const { id, data: p } of rows) {
+        const base = safePath(p.name, id).replace(/\//g, '_');
+        const entry = { id, ...p };
+        entry.photos = (Array.isArray(p.photos) ? p.photos : []).map((h) => photo(h, base)).filter(Boolean);
+        entry.log = (Array.isArray(p.log) ? p.log : []).map((l) => (l && l.photo ? { ...l, photo: photo(l.photo, `${base} ${l.kind ?? 'journal'}`) } : l));
+        list.push(entry);
+      }
+      files.push({ name: 'plants.json', bytes: Buffer.from(JSON.stringify({ app: 'Plenty Plants', plants: list }, null, 2)) });
       return { bytes: zip(files), type: 'application/zip', ext: 'zip' };
     }
     case 'warranties': {

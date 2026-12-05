@@ -485,5 +485,13 @@ export function makeHA(S, { now = () => Date.now(), log = () => {}, fetchFn = fe
     log('plenty-connect: sharing Home Assistant things failed', e);
   }
 
-  return { connect, disconnect, setLists, status, cycle, editCalendarEvent, setAccess, canUse, personAdded, personRemoved };
+  /** Every entity's state (for Plenty Plants' soil sensors). Null when Home Assistant isn't connected. */
+  async function states() {
+    const ha = cfg();
+    if (!ha?.url || !ha?.token) return null;
+    const all = await call(ha, 'GET', '/api/states');
+    return Array.isArray(all) ? all : [];
+  }
+
+  return { connect, disconnect, setLists, status, cycle, editCalendarEvent, setAccess, canUse, personAdded, personRemoved, states };
 }

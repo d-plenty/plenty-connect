@@ -36,6 +36,8 @@ export const COLLECTIONS = {
   mealplan: 'Meal plan',
   warranties: 'Warranties, their receipts and claims',
   photoshares: 'Photos sent to family (until they have them)',
+  planthomes: 'Plant homes and spots',
+  plants: 'Plants and their care journals',
 };
 /**
  * How a record is shared:
@@ -132,6 +134,9 @@ const PARENT_FIELD = Object.fromEntries(Object.values(CHILDREN).map(([cc, field]
 export const REFERS = {
   ...Object.fromEntries(Object.entries(CHILDREN).map(([pc, ref]) => [pc, [ref]])),
   recipes: [['mealplan', 'recipe']],
+  // Plenty Plants: a plant's home, and the plant a cutting came from
+  planthomes: [['plants', 'homeId']],
+  plants: [['plants', 'parentId']],
 };
 /** Big files come and are kept in pieces of this size (4 MiB). */
 export const PIECE = 4 * 1024 * 1024;

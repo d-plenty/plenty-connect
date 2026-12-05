@@ -92,8 +92,8 @@ const ago = (ms) => {
   return new Date(ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 };
 const size = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${(n / 1024 ** 3).toFixed(2)} GB`);
-const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder', wallet: 'Plenty Wallet', recipes: 'Plenty Recipes', warranty: 'Plenty Warranty' };
-const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file', recordings: '.zip of the audio', wallet: '.zip with photos and passes', recipes: '.zip with photos', mealplan: '.json file', warranties: '.zip with receipts and a spreadsheet', photoshares: '.json file' };
+const APP_NAMES = { talk: 'Plenty Talk', phone: 'Plenty Phone', messages: 'Plenty Messages', contacts: 'Plenty Contacts', calendar: 'Plenty Calendar', notes: 'Plenty Notes', todo: 'Plenty To Do', maps: 'Plenty Maps', clock: 'Plenty Clock', recorder: 'Plenty Voice Recorder', wallet: 'Plenty Wallet', recipes: 'Plenty Recipes', warranty: 'Plenty Warranty', gallery: 'Plenty Gallery', plants: 'Plenty Plants' };
+const COLL_FILE = { contacts: '.vcf file', calls: 'Spreadsheet (.csv)', messages: '.json file', calendars: '.json file', events: '.ics file', notes: 'Markdown files (.zip)', todo: 'Spreadsheet (.csv)', places: '.json file', tracks: '.json file', settings: '.json file', recordings: '.zip of the audio', wallet: '.zip with photos and passes', recipes: '.zip with photos', mealplan: '.json file', warranties: '.zip with receipts and a spreadsheet', photoshares: '.json file', plants: '.zip with photos', planthomes: '.json file' };
 
 // ------------------------------------------------------------------ accessibility and look (this browser only)
 const PREF_KEY = 'plenty-connect-look';
@@ -144,7 +144,7 @@ async function api(method, path, body) {
 const state = { about: null, overview: null };
 const TABS = [
   ['overview', 'Overview'], ['users', 'Users'], ['calls', 'Calls'], ['messages', 'Messages'], ['contacts', 'Contacts'],
-  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['recipes', 'Recipes'], ['warranties', 'Warranties'], ['maps', 'Maps'],
+  ['calendars', 'Calendars'], ['notes', 'Notes'], ['todo', 'To-do lists'], ['recipes', 'Recipes'], ['warranties', 'Warranties'], ['plants', 'Plants'], ['maps', 'Maps'],
   ['home-assistant', 'Home Assistant'], ['music', 'Music'], ['deleted', 'Recently deleted'], ['backups', 'Backups'], ['download', 'Download data'], ['settings', 'Settings'],
 ];
 const tabNow = () => {
@@ -759,7 +759,8 @@ async function listTab(title, colls, { sub, emptyText, groupWord, make, keep }) 
       return h('div', { class: 'item' },
         h('div', { class: 'grow' },
           h('span', { class: 'name' }, dot, it.label || '(no name)', it.locked ? h('span', { class: 'badge' }, 'LOCKED') : null, it.household ? h('span', { class: 'badge' }, 'HOUSEHOLD') : null),
-          it.group && groupWord && !it.household ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null),
+          it.group && groupWord && !it.household ? h('span', { class: 'muted' }, `${groupWord}: ${it.group}`) : null,
+          it.sub ? h('span', { class: 'muted' }, it.sub) : null),
         h('div', { class: 'grow' }, h('span', {}, it.share), h('span', { class: 'muted' }, `${it.owner}${phoneWords(it)} · changed ${ago(it.updated)}`)),
         mine ? h('div', { class: 'actions' },
           h('button', { class: 'btn btn-small', onclick: () => itemDialog(coll, it.id) }, icon(I.edit, { size: 16 }), 'Change', h('span', { class: 'sr' }, ` ${it.label}`)),
@@ -1027,6 +1028,53 @@ async function warrantiesTab() {
   });
   const defaults = card('Reminders for everyone', f, { sub: 'When Plenty Warranty reminds people before their warranties end, until they pick their own in the app (Settings › Notification settings). Admins can change these in the app too.' });
   return [list, defaults];
+}
+
+/** Plants and plant homes from Plenty Plants, and what the server does for it: identifying plants with one Pl@ntNet
+ * key for everyone, and the household's own AI. Soil sensors come from Home Assistant (the Home Assistant tab). */
+async function plantsTab() {
+  const parts = await listTab('Plants', [['plants', 'Plants'], ['planthomes', 'Homes and spots']], { sub: 'Plants people keep in Plenty Plants, with their care journals and photos, and the homes and spots they\'re in.', emptyText: 'Nothing yet. It shows up once Plenty Plants syncs.' });
+  let st;
+  try {
+    st = await api('GET', '/api/v1/web/plants');
+  } catch (e) {
+    return [...parts, message('error', e.message)];
+  }
+  // identify: one Pl@ntNet key for the household
+  const idErr = h('div');
+  const idForm = h('form', { class: 'card-body', novalidate: true },
+    st.identify.set ? message('good', 'Phones can identify plants through this server.') : null,
+    h('div', { class: 'form' },
+      field('Pl@ntNet API key', 'key', { type: 'password', hint: st.identify.set ? 'Leave empty and tap Save to keep the current key, or tap Stop to take it off.' : 'Free from my.plantnet.org (Settings › API key): 500 identifications a day, shared by everyone here.' })),
+    idErr, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, 'Save'),
+      st.identify.set ? h('button', { class: 'btn btn-danger', type: 'button', onclick: async () => { await api('PUT', '/api/v1/web/plants/identify', { plantnetKey: '' }); route(); } }, 'Stop') : null));
+  idForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!idForm.key.value.trim()) { if (st.identify.set) idErr.replaceChildren(message('good', 'Kept the current key.')); return; }
+    try { await api('PUT', '/api/v1/web/plants/identify', { plantnetKey: idForm.key.value }); route(); } catch (ex) { idErr.replaceChildren(message('error', ex.message)); }
+  });
+  // the household's AI
+  const aiErr = h('div');
+  const aiForm = h('form', { class: 'card-body', novalidate: true },
+    st.ai.set ? message('good', `Using ${st.ai.model} at ${st.ai.url}`) : null,
+    h('div', { class: 'form' },
+      field('AI address', 'url', { value: st.ai.url ?? 'http://192.168.1.10:11434', hint: 'An Ollama server on your network (or one that works like it).' }),
+      field('Model', 'model', { value: st.ai.model ?? '', hint: 'A model it already has. One that understands photos (like llava or gemma3) can look at plant photos too.' }),
+      field('Key', 'key', { type: 'password', hint: 'Only if your AI needs one. Leave empty to keep the current one.' })),
+    aiErr, h('div', { class: 'actions' }, h('button', { class: 'btn btn-primary', type: 'submit' }, st.ai.set ? 'Save' : 'Connect'),
+      st.ai.set ? h('button', { class: 'btn btn-danger', type: 'button', onclick: async () => { await api('PUT', '/api/v1/web/plants/ai', { url: '' }); route(); } }, 'Stop') : null));
+  aiForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    aiErr.replaceChildren(message('note', 'Checking the AI…'));
+    try { await api('PUT', '/api/v1/web/plants/ai', { url: aiForm.url.value, model: aiForm.model.value, key: aiForm.key.value }); route(); } catch (ex) { aiErr.replaceChildren(message('error', ex.message)); }
+  });
+  const sensors = h('div', { class: 'card-body' }, st.sensors.haConnected
+    ? message('good', 'Home Assistant is connected: people allowed to use it can link a plant to a soil moisture sensor.')
+    : message('note', 'Connect Home Assistant (the Home Assistant tab) to water plants by their soil moisture sensors.'));
+  return [...parts,
+    card('Identify plants', idForm, { sub: 'Phones send their photos here and the server asks Pl@ntNet, so nobody needs a key of their own. The key stays on the server.' }),
+    card('Household AI', aiForm, { sub: 'Lets Plenty Plants ask your own AI about a plant (choose "My Plenty Connect server" in the app\'s Sources and AI). Nothing goes to an AI company.' }),
+    card('Soil sensors', sensors)];
 }
 
 async function haTab() {
@@ -1382,6 +1430,7 @@ async function route() {
     case 'todo': content = await todoTab(); break;
     case 'recipes': content = await listTab('Recipes', [['recipes', 'Recipes on this server'], ['mealplan', 'Meal plan']], { sub: 'Recipes from Plenty Recipes, and the meals on everyone\'s plan. Photos are kept with each recipe.', emptyText: 'Nothing yet. It shows up once Plenty Recipes syncs.' }); break;
     case 'warranties': content = await warrantiesTab(); break;
+    case 'plants': content = await plantsTab(); break;
     case 'maps': content = await mapsTab(); break;
     case 'home-assistant': content = await haTab(); break;
     case 'music': content = await musicTab(); break;

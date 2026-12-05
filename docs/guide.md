@@ -30,7 +30,7 @@ want the short version, the [README](../README.md) has it.
 
 Plenty Connect is a small server you run at home. Every Plenty app on every phone in the house can sync and back up
 through it: contacts, call history, texts, calendars, notes, to-do lists, alarms and timers, saved places, cards
-and passes, voice recordings, recipes and the meal plan, warranties with their receipts and claims, photos you send your
+and passes, voice recordings, recipes and the meal plan, warranties with their receipts and claims, plants with their care journals, photos you send your
 family (only until they have them), music finds and requests, and Plenty Files' settings and saved clouds (never your files or passwords). Each person has their own space, and shares only what they choose.
 
 It's optional: every Plenty app works fully without it.
@@ -295,6 +295,10 @@ Notes don't sync with Home Assistant: it has no notes.
 - **Music** (web page **Music**): set up **Requests (Lidarr)**, so people can ask for songs in Plenty Music, with your
   approval if you like. Add **Speakers (Music Assistant)**, and **Open in other apps (Odesli)**. Song finds from
   Plenty Music's Listen are kept per person.
+- **Plants** (**Plants**): the plants and plant homes people keep in Plenty Plants. Add a **Pl@ntNet API key**
+  (free from my.plantnet.org) so everyone can identify plants through the server without a key of their own, and
+  your own **Household AI** (an Ollama server on your network) so Plenty Plants can ask it about a plant. Soil
+  moisture sensors come from Home Assistant, for the people you've given Home Assistant to.
 - **Maps** (**Maps**): keep offline map regions (`.mwm` files from Plenty Maps or CoMaps) on the server, and turn on
   **Get maps from the server first** so phones download them from home. Only an admin can replace a region that's
   already there.

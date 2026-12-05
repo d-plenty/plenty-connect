@@ -11,6 +11,7 @@ import { makeApi, VERSION } from './api.mjs';
 import { HttpError } from './auth.mjs';
 import { makeHA } from './ha.mjs';
 import { makeMusic } from './music.mjs';
+import { makePlants } from './plants.mjs';
 import { makeLinks } from './links.mjs';
 import { makeBackups } from './backup.mjs';
 import { makeMaps } from './maps.mjs';
@@ -39,6 +40,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   S.migratePassphrase();
   const ha = makeHA(S, { now, log, fetchFn });
   const music = makeMusic(S, { now, log, fetchFn });
+  const plants = makePlants(S, { ha, log, fetchFn });
   const links = makeLinks(S, { now, log, fetchFn });
   const backups = makeBackups(S, { now, log });
   const maps = makeMaps(S, { now });
@@ -65,7 +67,7 @@ export function makeServer({ dataDir, env = process.env, now = () => Date.now(),
   // PLENTY_STORAGE_PER_PERSON_GB: how much each person's phones can put on the server (pictures, recordings, backups). 0: no limit.
   const perPerson = Number(env.PLENTY_STORAGE_PER_PERSON_GB ?? 20);
   const storageLimit = Number.isFinite(perPerson) && perPerson > 0 ? Math.round(perPerson * 1024 ** 3) : 0;
-  const handle = makeApi(S, { now, log, ha, music, links, backups, maps, restoreLater, updater, storageLimit, trustProxy: /^cloudflare$/i.test(String(env.PLENTY_TRUST_PROXY ?? '').trim()) ? 'cloudflare' : /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '').trim()) });
+  const handle = makeApi(S, { now, log, ha, music, plants, links, backups, maps, restoreLater, updater, storageLimit, trustProxy: /^cloudflare$/i.test(String(env.PLENTY_TRUST_PROXY ?? '').trim()) ? 'cloudflare' : /^(1|true|yes)$/i.test(String(env.PLENTY_TRUST_PROXY ?? '').trim()) });
   // PLENTY_REQUIRE_ENCRYPTION=1: phones must use the encrypted link for everything (every app since 0.2.0 does).
   const requireEncryption = /^(1|true|yes)$/i.test(String(env.PLENTY_REQUIRE_ENCRYPTION ?? ''));
   if (!S.house()) log(`plenty-connect: not set up yet. Open the web page and use this setup code: ${S.setupCode()}`);

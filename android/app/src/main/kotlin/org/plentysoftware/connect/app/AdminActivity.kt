@@ -673,6 +673,7 @@ class AdminActivity : ConnectBaseActivity() {
         "recipes" -> "Plenty Recipes"
         "warranty" -> "Plenty Warranty"
         "gallery" -> "Plenty Gallery"
+        "plants" -> "Plenty Plants"
         "connect" -> "Plenty Connect"
         else -> app
     }

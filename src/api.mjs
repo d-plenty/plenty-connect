@@ -14,7 +14,7 @@ import { toDownload, ics, zip, unzipStored } from './download.mjs';
 import { KEEP_CHOICES } from './backup.mjs';
 import { makeTwoStep, twoStepOf } from './twostep.mjs';
 
-export const VERSION = '0.15.0';
+export const VERSION = '0.16.0';
 const INVITE_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
 const COOKIE = 'plenty_session';
@@ -39,7 +39,7 @@ const BIG_PIECE_MAX = 8 * 1024 * 1024;
 const WHOLE_MAX = 48 * 1024 * 1024;
 const UPLOAD_MAX = 4 * 1024 ** 3;
 
-export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, links, backups, maps, restoreLater = null, trustProxy = false, updater = null, storageLimit = 0 } = {}) {
+export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, plants, links, backups, maps, restoreLater = null, trustProxy = false, updater = null, storageLimit = 0 } = {}) {
   const phoneAuth = makePhoneAuth(S, { now });
   /**
    * Who is asking. Proxy headers are only believed with PLENTY_TRUST_PROXY, and only when the connection itself
@@ -1145,6 +1145,18 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
   });
 
   // ---- web: Home Assistant ----
+  // ---- Plenty Plants: soil sensors from Home Assistant, the household's Pl@ntNet key and AI (plants.mjs) ----
+  const plantsOn = () => {
+    if (!plants) throw new HttpError(404, 'not-found', 'Not on this server.');
+    return plants;
+  };
+  on('GET', '/api/v1/plants/sensors', 'phone', ({ dev }) => plantsOn().sensors(dev.person));
+  on('POST', '/api/v1/plants/identify', 'phone', ({ body }) => plantsOn().identify(body));
+  on('POST', '/api/v1/plants/ai', 'phone', ({ body }) => plantsOn().ai(body));
+  on('GET', '/api/v1/web/plants', 'web', () => plantsOn().status());
+  on('PUT', '/api/v1/web/plants/identify', 'web', ({ body }) => plantsOn().setIdentify(body));
+  on('PUT', '/api/v1/web/plants/ai', 'web', ({ body }) => plantsOn().setAi(body));
+
   on('GET', '/api/v1/web/music', 'web', () => music.status());
   on('PUT', '/api/v1/web/music/lidarr', 'web', async ({ body }) => { await music.connectLidarr(body); return music.status(); });
   on('PUT', '/api/v1/web/music/assistant', 'web', ({ body }) => music.setMusicAssistant(body));
@@ -1300,6 +1312,9 @@ export function makeApi(S, { now = () => Date.now(), log = () => {}, ha, music, 
         shareRaw: r.share,
         view: s.view,
         updated: r.updated,
+        // a plant: its scientific name under its name; a plant home: where it is and how many spots
+        ...(coll === 'plants' ? { sub: String(r.data.scientific ?? '').slice(0, 120), status: String(r.data.status ?? '').slice(0, 30) } : {}),
+        ...(coll === 'planthomes' ? { sub: [String(r.data.place ?? '').slice(0, 120), Array.isArray(r.data.spots) && r.data.spots.length ? `${r.data.spots.length} spot${r.data.spots.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ') } : {}),
         // a warranty: where it's from, when it ends, how many files and open claims (never what's in them)
         ...(coll === 'warranties' ? {
           vendor: String(r.data.vendor ?? '').slice(0, 120),
